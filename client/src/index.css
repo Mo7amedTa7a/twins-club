@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+@theme {
+  /* Twins Club Logo Brand Identity (Stadium Navy + Royal & Electric Blue) */
+  --color-brand-950: #041A33;
+  --color-brand-900: #06284F;
+  --color-brand-800: #073462;
+  --color-brand-700: #0B4C8C;
+  --color-brand-600: #1D63B8;
+  --color-brand-500: #2575D6;
+  --color-brand-100: #DBEAFE;
+  --color-brand-50: #EFF6FF;
+
+  /* Semantic Accents (Peak/Pending Amber & Available Turf Emerald) */
+  --color-accent-600: #D97706;
+  --color-accent-500: #F59E0B;
+  --color-turf-700: #0F766E;
+  --color-turf-600: #0D9488;
+  --color-turf-50: #ECFDF5;
+
+  /* Neutral High-Contrast Surfaces */
+  --color-app: #F1F5F9;
+  --color-surface: #FFFFFF;
+  --color-line: #E2E8F0;
+  --color-ink: #0F172A;
+  --color-ink-muted: #475569;
+
+  --font-sans: "IBM Plex Sans Arabic", system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--color-app);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    margin: 0;
+  }
+}
+
+/* Stadium hero dark royal backdrop (matching Twins Club crest atmosphere) */
+.stadium-hero-bg {
+  background:
+    radial-gradient(ellipse 70% 90% at 15% 15%, rgba(37, 117, 214, 0.35), transparent 65%),
+    radial-gradient(ellipse 60% 80% at 88% 85%, rgba(15, 118, 110, 0.2), transparent 65%),
+    linear-gradient(135deg, #041A33 0%, #073462 52%, #0B4C8C 100%);
+}
+
+/* Clean horizontal strip scrolling on mobile */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
