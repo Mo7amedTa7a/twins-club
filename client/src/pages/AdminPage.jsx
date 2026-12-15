@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { BarChart3, CalendarRange, ClipboardList, RefreshCw, Settings2 } from 'lucide-react';
+import { BarChart3, CalendarRange, ClipboardList, RefreshCw, Settings2, Users } from 'lucide-react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { AdminBookingsView } from '../components/admin/AdminBookingsView.jsx';
 import { BookingDetailDrawer } from '../components/admin/BookingDetailDrawer.jsx';
@@ -8,6 +8,7 @@ import { FinanceView } from '../components/admin/FinanceView.jsx';
 import { KpiStrip } from '../components/admin/KpiStrip.jsx';
 import { PitchManager } from '../components/admin/PitchManager.jsx';
 import { ScheduleBoard } from '../components/admin/ScheduleBoard.jsx';
+import { StaffManager } from '../components/admin/StaffManager.jsx';
 import { WalkInModal } from '../components/admin/WalkInModal.jsx';
 import { Skeleton } from '../components/ui/Skeleton.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -15,8 +16,25 @@ import { api } from '../lib/api.js';
 import { formatDateAr, getTodayDateStr } from '../utils/bookingPricing.js';
 
 export function AdminPage({ onNotify, initialTab = 'schedule' }) {
-  const { user, isAdmin, isInitializing } = useAuth();
+  const { user, isAdmin, canAccessAdminPanel, hasPermission, hasAnyPermission, isInitializing } =
+    useAuth();
   const navigate = useNavigate();
+
+  const canViewSchedule = hasPermission('VIEW_SCHEDULE');
+  const canViewBookings = hasPermission('VIEW_BOOKINGS');
+  const canCreateManualBooking = hasPermission('CREATE_MANUAL_BOOKING');
+  const canReviewPayments = hasPermission('REVIEW_CASH_PAYMENTS');
+  const canCancelReschedule = hasPermission('CANCEL_RESCHEDULE_BOOKINGS');
+  const canViewFinance = hasPermission('VIEW_FINANCE');
+  const canManageExpenses = hasPermission('MANAGE_EXPENSES_REFUNDS');
+  const canManagePitches = hasPermission('MANAGE_PITCHES');
+  const canLoadPitches = hasAnyPermission(
+    'VIEW_SCHEDULE',
+    'VIEW_BOOKINGS',
+    'CREATE_MANUAL_BOOKING',
+    'VIEW_FINANCE',
+    'MANAGE_PITCHES'
+  );
 
   const [activeTab, setActiveTab] = useState(initialTab);
   const [selectedDate, setSelectedDate] = useState(getTodayDateStr());
@@ -87,16 +105,64 @@ export function AdminPage({ onNotify, initialTab = 'schedule' }) {
   }, []);
 
   useEffect(() => {
-    if (!isAdmin) return;
-    loadKpi();
-    loadAllPitches();
-    loadPendingBadge();
-  }, [isAdmin, loadKpi, loadAllPitches, loadPendingBadge]);
+    if (!canAccessAdminPanel) return;
+    if (canViewFinance) {
+      loadKpi();
+    } else {
+      setIsLoadingKpi(false);
+    }
+    if (canLoadPitches) loadAllPitches();
+    if (canViewBookings) loadPendingBadge();
+  }, [
+    canAccessAdminPanel,
+    canViewFinance,
+    canLoadPitches,
+    canViewBookings,
+    loadKpi,
+    loadAllPitches,
+    loadPendingBadge,
+  ]);
 
   useEffect(() => {
-    if (!isAdmin) return;
-    loadSchedule();
-  }, [isAdmin, loadSchedule]);
+    if (!canAccessAdminPanel) return;
+    if (canViewSchedule) {
+      loadSchedule();
+    } else {
+      setIsLoadingSchedule(false);
+    }
+  }, [canAccessAdminPanel, canViewSchedule, loadSchedule]);
+
+  const tabs = [
+    ...(canViewSchedule
+      ? [{ id: 'schedule', label: 'جدول الساعات لكل ملعب', shortLabel: 'الجدول', Icon: CalendarRange }]
+      : []),
+    ...(canViewBookings
+      ? [
+          {
+            id: 'bookings',
+            label: pendingCount > 0 ? `الحجوزات بالأيام (${pendingCount})` : 'الحجوزات بالأيام',
+            shortLabel: pendingCount > 0 ? `الحجوزات (${pendingCount})` : 'الحجوزات',
+            Icon: ClipboardList,
+          },
+        ]
+      : []),
+    ...(canViewFinance || canManageExpenses
+      ? [{ id: 'finance', label: 'السجل المالي والأرباح', shortLabel: 'المالية', Icon: BarChart3 }]
+      : []),
+    ...(canManagePitches
+      ? [{ id: 'pitches', label: 'إدارة الملاعب', shortLabel: 'الملاعب', Icon: Settings2 }]
+      : []),
+    ...(isAdmin
+      ? [{ id: 'staff', label: 'فريق العمل والصلاحيات', shortLabel: 'الموظفين', Icon: Users }]
+      : []),
+  ];
+
+  useEffect(() => {
+    if (tabs.length === 0) return;
+    if (!tabs.some((t) => t.id === activeTab)) {
+      setActiveTab(tabs[0].id);
+    }
+  }, [activeTab, tabs]);
 
   if (isInitializing) {
     return (
@@ -107,15 +173,15 @@ export function AdminPage({ onNotify, initialTab = 'schedule' }) {
     );
   }
 
-  if (!isAdmin) {
+  if (!canAccessAdminPanel) {
     return <Navigate to="/login" replace />;
   }
 
   const refreshAll = () => {
-    loadKpi();
-    loadSchedule();
-    loadAllPitches();
-    loadPendingBadge();
+    if (canViewFinance) loadKpi();
+    if (canViewSchedule) loadSchedule();
+    if (canLoadPitches) loadAllPitches();
+    if (canViewBookings) loadPendingBadge();
     setBookingsRefreshKey((k) => k + 1);
   };
 
@@ -127,18 +193,6 @@ export function AdminPage({ onNotify, initialTab = 'schedule' }) {
       navigate('/admin');
     }
   };
-
-  const tabs = [
-    { id: 'schedule', label: 'جدول الساعات لكل ملعب', shortLabel: 'الجدول', Icon: CalendarRange },
-    {
-      id: 'bookings',
-      label: pendingCount > 0 ? `الحجوزات بالأيام (${pendingCount})` : 'الحجوزات بالأيام',
-      shortLabel: pendingCount > 0 ? `الحجوزات (${pendingCount})` : 'الحجوزات',
-      Icon: ClipboardList,
-    },
-    { id: 'finance', label: 'السجل المالي والأرباح', shortLabel: 'المالية', Icon: BarChart3 },
-    { id: 'pitches', label: 'إدارة الملاعب', shortLabel: 'الملاعب', Icon: Settings2 },
-  ];
 
   return (
     <div className="space-y-6">
@@ -179,8 +233,8 @@ export function AdminPage({ onNotify, initialTab = 'schedule' }) {
         </button>
       </motion.section>
 
-      {/* Top KPI Strip */}
-      <KpiStrip kpi={kpi} isLoading={isLoadingKpi} />
+      {/* Top KPI Strip (Finance-authorized only) */}
+      {canViewFinance && <KpiStrip kpi={kpi} isLoading={isLoadingKpi} />}
 
       {/* Animated Responsive Section Tabs */}
       <div
@@ -225,7 +279,7 @@ export function AdminPage({ onNotify, initialTab = 'schedule' }) {
           exit={{ opacity: 0, y: -6 }}
           transition={{ duration: 0.18 }}
         >
-          {activeTab === 'schedule' && (
+          {activeTab === 'schedule' && canViewSchedule && (
             <ScheduleBoard
               date={selectedDate}
               onChangeDate={setSelectedDate}
@@ -235,11 +289,12 @@ export function AdminPage({ onNotify, initialTab = 'schedule' }) {
               onRetry={loadSchedule}
               onOpenWalkIn={setWalkInPrefill}
               onSelectBooking={setSelectedBooking}
-              onGoToBookings={() => handleTabSelect('bookings')}
+              onGoToBookings={canViewBookings ? () => handleTabSelect('bookings') : undefined}
+              canCreateManualBooking={canCreateManualBooking}
             />
           )}
 
-          {activeTab === 'bookings' && (
+          {activeTab === 'bookings' && canViewBookings && (
             <AdminBookingsView
               pitches={allPitches}
               refreshKey={bookingsRefreshKey}
@@ -247,33 +302,43 @@ export function AdminPage({ onNotify, initialTab = 'schedule' }) {
               onChanged={refreshAll}
               onPendingCountChange={setPendingCount}
               onNotify={onNotify}
+              canReviewPayments={canReviewPayments}
+              canCancelReschedule={canCancelReschedule}
             />
           )}
 
-          {activeTab === 'finance' && (
+          {activeTab === 'finance' && (canViewFinance || canManageExpenses) && (
             <FinanceView
               pitches={allPitches}
-              onChanged={loadKpi}
+              onChanged={canViewFinance ? loadKpi : undefined}
               onNotify={onNotify}
+              canViewFinance={canViewFinance}
+              canManageExpenses={canManageExpenses}
             />
           )}
 
-          {activeTab === 'pitches' && (
+          {activeTab === 'pitches' && canManagePitches && (
             <PitchManager
               pitches={allPitches}
               onUpdated={refreshAll}
               onNotify={onNotify}
             />
           )}
+
+          {activeTab === 'staff' && isAdmin && (
+            <StaffManager onNotify={onNotify} />
+          )}
         </motion.div>
       </AnimatePresence>
 
-      <WalkInModal
-        prefill={walkInPrefill}
-        onClose={() => setWalkInPrefill(null)}
-        onCreated={refreshAll}
-        onNotify={onNotify}
-      />
+      {canCreateManualBooking && (
+        <WalkInModal
+          prefill={walkInPrefill}
+          onClose={() => setWalkInPrefill(null)}
+          onCreated={refreshAll}
+          onNotify={onNotify}
+        />
+      )}
 
       <BookingDetailDrawer
         booking={selectedBooking}
@@ -281,6 +346,8 @@ export function AdminPage({ onNotify, initialTab = 'schedule' }) {
         onClose={() => setSelectedBooking(null)}
         onUpdated={refreshAll}
         onNotify={onNotify}
+        canReviewPayments={canReviewPayments}
+        canCancelReschedule={canCancelReschedule}
       />
     </div>
   );

@@ -23,7 +23,7 @@ async function resolveAuthenticatedUser(req) {
 
   // Always resolve user & role from DB rather than trusting token claims
   const user = await User.findById(payload.sub);
-  if (!user) {
+  if (!user || user.isActive === false) {
     throw new AppError('Not authenticated', 401);
   }
 
@@ -32,6 +32,8 @@ async function resolveAuthenticatedUser(req) {
     role: user.role,
     name: user.name,
     phone: user.phone,
+    staffPermissions: Array.isArray(user.staffPermissions) ? user.staffPermissions : [],
+    isActive: user.isActive !== false,
   };
 }
 

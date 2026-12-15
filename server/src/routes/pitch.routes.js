@@ -10,7 +10,10 @@ import {
   updatePitch,
 } from '../controllers/pitch.controller.js';
 import { authenticate } from '../middlewares/authenticate.js';
-import { authorize } from '../middlewares/authorize.js';
+import {
+  authorizeAnyPermission,
+  authorizePermission,
+} from '../middlewares/authorize.js';
 import { validate } from '../middlewares/validate.js';
 import {
   createPitchValidator,
@@ -22,14 +25,25 @@ import {
 
 const router = Router();
 
-// Admin & Super Admin pitch management routes
-router.get('/admin/all', authenticate, authorize('admin', 'super_admin'), listAdminPitches);
-router.post('/', authenticate, authorize('admin', 'super_admin'), validate(createPitchValidator), createPitch);
-router.patch('/:id', authenticate, authorize('admin', 'super_admin'), validate(updatePitchValidator), updatePitch);
+// Admin, Super Admin & Authorized Staff pitch management routes
+router.get(
+  '/admin/all',
+  authenticate,
+  authorizeAnyPermission(
+    'VIEW_SCHEDULE',
+    'VIEW_BOOKINGS',
+    'CREATE_MANUAL_BOOKING',
+    'VIEW_FINANCE',
+    'MANAGE_PITCHES'
+  ),
+  listAdminPitches
+);
+router.post('/', authenticate, authorizePermission('MANAGE_PITCHES'), validate(createPitchValidator), createPitch);
+router.patch('/:id', authenticate, authorizePermission('MANAGE_PITCHES'), validate(updatePitchValidator), updatePitch);
 router.delete(
   '/:id',
   authenticate,
-  authorize('admin', 'super_admin'),
+  authorizePermission('MANAGE_PITCHES'),
   validate(pitchIdParamValidator, { checkBodyExact: false }),
   deletePitch
 );

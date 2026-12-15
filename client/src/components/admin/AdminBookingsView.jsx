@@ -73,6 +73,8 @@ export function AdminBookingsView({
   onChanged,
   onPendingCountChange,
   onNotify,
+  canReviewPayments = true,
+  canCancelReschedule = true,
 }) {
   const todayStr = getTodayDateStr();
   const tomorrowStr = addDays(todayStr, 1);
@@ -748,7 +750,7 @@ export function AdminBookingsView({
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2">
-                              {isPending && (
+                              {isPending && canReviewPayments && (
                                 <Button
                                   variant="primary"
                                   size="sm"
@@ -769,7 +771,7 @@ export function AdminBookingsView({
                                   </span>
                                 </Button>
                               )}
-                              {isAwaitingReview && (
+                              {isAwaitingReview && canReviewPayments && (
                                 <Button
                                   variant="danger"
                                   size="sm"
@@ -780,7 +782,8 @@ export function AdminBookingsView({
                                   <span>{rejectingId === b.id ? 'جاري الرفض...' : 'رفض التحويل'}</span>
                                 </Button>
                               )}
-                              {(b.status === 'PENDING_PAYMENT' || b.status === 'CONFIRMED') &&
+                              {canCancelReschedule &&
+                                (b.status === 'PENDING_PAYMENT' || b.status === 'CONFIRMED') &&
                                 (cancellingTargetId === b.id ? (
                                   <div className="flex flex-wrap items-center gap-1.5 bg-red-50 border border-red-200 rounded-xl p-1.5">
                                     {collected > 0 ? (
@@ -925,7 +928,7 @@ export function AdminBookingsView({
                 </a>
               </div>
             )}
-            {previewProofBooking.status === 'PENDING_ADMIN_REVIEW' && (
+            {previewProofBooking.status === 'PENDING_ADMIN_REVIEW' && canReviewPayments && (
               <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-line">
                 <Button
                   variant="danger"

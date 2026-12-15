@@ -662,6 +662,23 @@ export const updateAdminBookingStatus = catchAsync(async (req, res) => {
   const { id } = matchedData(req, { locations: ['params'] });
   const bodyData = matchedData(req, { locations: ['body'], includeOptionals: false });
 
+  if (req.user.role === 'staff') {
+    const perms = Array.isArray(req.user.staffPermissions) ? req.user.staffPermissions : [];
+    const targetStatus = bodyData.status;
+    if (
+      ['CONFIRMED', 'REJECTED', 'COMPLETED'].includes(targetStatus) &&
+      !perms.includes('REVIEW_CASH_PAYMENTS')
+    ) {
+      throw new AppError('Forbidden: REVIEW_CASH_PAYMENTS permission is required', 403);
+    }
+    if (
+      ['CANCELLED', 'NO_SHOW'].includes(targetStatus) &&
+      !perms.includes('CANCEL_RESCHEDULE_BOOKINGS')
+    ) {
+      throw new AppError('Forbidden: CANCEL_RESCHEDULE_BOOKINGS permission is required', 403);
+    }
+  }
+
   const result = await adminUpdateBookingStatus({
     bookingId: id,
     status: bodyData.status,

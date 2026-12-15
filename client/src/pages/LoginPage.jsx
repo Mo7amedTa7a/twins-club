@@ -8,7 +8,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 const PHONE_REGEX = /^\+?[0-9]{8,15}$/;
 
 export function LoginPage({ onNotify }) {
-  const { user, isAdmin, isSuperAdmin, login, register } = useAuth();
+  const { user, isAdmin, isSuperAdmin, canAccessAdminPanel, login, register } = useAuth();
   const navigate = useNavigate();
 
   const [mode, setMode] = useState('login');
@@ -19,7 +19,7 @@ export function LoginPage({ onNotify }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (user) {
-    const dest = isSuperAdmin ? '/super-admin' : isAdmin ? '/admin' : '/book';
+    const dest = isSuperAdmin ? '/super-admin' : canAccessAdminPanel ? '/admin' : '/book';
     return <Navigate to={dest} replace />;
   }
 
@@ -59,7 +59,8 @@ export function LoginPage({ onNotify }) {
       const dest =
         authedUser.role === 'super_admin'
           ? '/super-admin'
-          : authedUser.role === 'admin'
+          : authedUser.role === 'admin' ||
+              (authedUser.role === 'staff' && (authedUser.staffPermissions?.length || 0) > 0)
             ? '/admin'
             : '/book';
       navigate(dest, { replace: true });

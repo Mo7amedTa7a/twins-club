@@ -32,7 +32,13 @@ const EXPENSE_CATEGORIES = [
   'OTHER',
 ];
 
-export function FinanceView({ pitches, onChanged, onNotify }) {
+export function FinanceView({
+  pitches,
+  onChanged,
+  onNotify,
+  canViewFinance = true,
+  canManageExpenses = true,
+}) {
   const today = getTodayDateStr();
   const monthStart = `${today.slice(0, 7)}-01`;
 
@@ -65,6 +71,10 @@ export function FinanceView({ pitches, onChanged, onNotify }) {
   const [voidSubmitting, setVoidSubmitting] = useState(false);
 
   const loadFinanceData = useCallback(async () => {
+    if (!canViewFinance) {
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     setError(null);
     try {
@@ -187,10 +197,12 @@ export function FinanceView({ pitches, onChanged, onNotify }) {
               <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
               <span>تحديث</span>
             </Button>
-            <Button size="sm" onClick={() => setExpenseModalOpen(true)}>
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              <span>إضافة مصروف</span>
-            </Button>
+            {canManageExpenses && (
+              <Button size="sm" onClick={() => setExpenseModalOpen(true)}>
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span>إضافة مصروف</span>
+              </Button>
+            )}
           </div>
         </div>
 
@@ -455,17 +467,19 @@ export function FinanceView({ pitches, onChanged, onNotify }) {
                   </div>
                   <div className="flex items-center justify-between gap-2 pt-1">
                     <Badge tone="neutral">{translateExpenseCategory(exp.category)}</Badge>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        setVoidTarget(exp);
-                        setVoidReason('');
-                      }}
-                    >
-                      <Ban className="w-3.5 h-3.5 text-red-600" aria-hidden="true" />
-                      <span>إلغاء</span>
-                    </Button>
+                    {canManageExpenses && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setVoidTarget(exp);
+                          setVoidReason('');
+                        }}
+                      >
+                        <Ban className="w-3.5 h-3.5 text-red-600" aria-hidden="true" />
+                        <span>إلغاء</span>
+                      </Button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -501,17 +515,21 @@ export function FinanceView({ pitches, onChanged, onNotify }) {
                         {formatMoney(exp.amount, exp.currency)}
                       </td>
                       <td className="py-3 px-2">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => {
-                            setVoidTarget(exp);
-                            setVoidReason('');
-                          }}
-                        >
-                          <Ban className="w-3.5 h-3.5 text-red-600" aria-hidden="true" />
-                          <span>إلغاء</span>
-                        </Button>
+                        {canManageExpenses ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              setVoidTarget(exp);
+                              setVoidReason('');
+                            }}
+                          >
+                            <Ban className="w-3.5 h-3.5 text-red-600" aria-hidden="true" />
+                            <span>إلغاء</span>
+                          </Button>
+                        ) : (
+                          <span className="text-xs text-ink-muted">—</span>
+                        )}
                       </td>
                     </tr>
                   ))}

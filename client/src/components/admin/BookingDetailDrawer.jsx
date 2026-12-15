@@ -21,7 +21,15 @@ import { Badge } from '../ui/Badge.jsx';
 import { Button } from '../ui/Button.jsx';
 import { Drawer } from '../ui/Drawer.jsx';
 
-export function BookingDetailDrawer({ booking, pitches = [], onClose, onUpdated, onNotify }) {
+export function BookingDetailDrawer({
+  booking,
+  pitches = [],
+  onClose,
+  onUpdated,
+  onNotify,
+  canReviewPayments = true,
+  canCancelReschedule = true,
+}) {
   const [paymentMethod, setPaymentMethod] = useState('CASH');
   const [cancelReason, setCancelReason] = useState('');
   const [refundCollected, setRefundCollected] = useState(false);
@@ -233,7 +241,7 @@ export function BookingDetailDrawer({ booking, pitches = [], onClose, onUpdated,
         </div>
 
         {/* Operational Actions */}
-        {!isTerminal && (
+        {!isTerminal && (canReviewPayments || canCancelReschedule) && (
           <div className="space-y-3 pt-2 border-t border-line">
             <div>
               <label htmlFor="drawer-method" className="block text-xs font-bold text-ink mb-1">
@@ -252,7 +260,7 @@ export function BookingDetailDrawer({ booking, pitches = [], onClose, onUpdated,
               </select>
             </div>
 
-            {isPending && (
+            {isPending && canReviewPayments && (
               <div className="space-y-2">
                 <Button
                   variant="primary"
@@ -324,7 +332,7 @@ export function BookingDetailDrawer({ booking, pitches = [], onClose, onUpdated,
               </div>
             )}
 
-            {isConfirmed && booking.remainingOnSite > 0 && (
+            {isConfirmed && canReviewPayments && booking.remainingOnSite > 0 && (
               <Button
                 variant="success"
                 className="w-full"
@@ -347,7 +355,7 @@ export function BookingDetailDrawer({ booking, pitches = [], onClose, onUpdated,
               </Button>
             )}
 
-            {isConfirmed && (
+            {isConfirmed && canReviewPayments && (
               <Button
                 variant="secondary"
                 className="w-full"
@@ -367,6 +375,8 @@ export function BookingDetailDrawer({ booking, pitches = [], onClose, onUpdated,
               </Button>
             )}
 
+            {canCancelReschedule && (
+              <>
             <div className="rounded-xl border border-line bg-app/70 p-3 space-y-2.5">
               <button
                 type="button"
@@ -571,6 +581,8 @@ export function BookingDetailDrawer({ booking, pitches = [], onClose, onUpdated,
                 <Repeat className="w-4 h-4" aria-hidden="true" />
                 <span>إلغاء هذا الأسبوع وكل الأسابيع القادمة في السلسلة</span>
               </Button>
+            )}
+              </>
             )}
           </div>
         )}

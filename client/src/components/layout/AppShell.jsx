@@ -24,7 +24,7 @@ const ROLE_BADGE_AR = {
 };
 
 export function AppShell({ children }) {
-  const { user, isInitializing, isAdmin, isSuperAdmin, logout } = useAuth();
+  const { user, isInitializing, isAdmin, isSuperAdmin, canAccessAdminPanel, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -71,7 +71,7 @@ export function AppShell({ children }) {
     },
   ];
 
-  if (isAdmin) {
+  if (canAccessAdminPanel) {
     navItems.push({
       to: '/admin',
       end: false,

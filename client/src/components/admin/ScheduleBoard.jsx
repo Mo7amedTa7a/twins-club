@@ -32,6 +32,7 @@ export function ScheduleBoard({
   onOpenWalkIn,
   onSelectBooking,
   onGoToBookings,
+  canCreateManualBooking = true,
 }) {
   const [selectedPitchId, setSelectedPitchId] = useState('');
 
@@ -165,13 +166,15 @@ export function ScheduleBoard({
       <motion.button
         key={slot.startHour}
         type="button"
-        disabled={isPast}
-        whileHover={isAvailable ? { y: -2 } : undefined}
-        whileTap={isAvailable ? { scale: 0.985 } : undefined}
-        onClick={() => onOpenWalkIn({ pitch, date, startTime: slot.startTimeLabel })}
+        disabled={isPast || !canCreateManualBooking}
+        whileHover={isAvailable && canCreateManualBooking ? { y: -2 } : undefined}
+        whileTap={isAvailable && canCreateManualBooking ? { scale: 0.985 } : undefined}
+        onClick={() => canCreateManualBooking && onOpenWalkIn({ pitch, date, startTime: slot.startTimeLabel })}
         className={`w-full text-right rounded-2xl border p-3.5 min-h-[104px] transition-all flex flex-col justify-between gap-2 ${isPast
             ? 'bg-slate-50 border-slate-200/80 text-slate-400 cursor-not-allowed'
-            : 'bg-emerald-50/55 border-emerald-200 hover:bg-emerald-50 hover:border-turf-600 hover:shadow-sm text-ink cursor-pointer'
+            : canCreateManualBooking
+              ? 'bg-emerald-50/55 border-emerald-200 hover:bg-emerald-50 hover:border-turf-600 hover:shadow-sm text-ink cursor-pointer'
+              : 'bg-emerald-50/40 border-emerald-200/75 text-ink cursor-default'
           }`}
       >
         <div className="flex items-center justify-between gap-2">
@@ -192,7 +195,9 @@ export function ScheduleBoard({
               }`}
           >
             {!isPast && <Plus className="w-3.5 h-3.5" aria-hidden="true" />}
-            <span>{isPast ? 'انتهى الوقت' : 'متاح • حجز سريع'}</span>
+            <span>
+              {isPast ? 'انتهى الوقت' : canCreateManualBooking ? 'متاح • حجز سريع' : 'متاح'}
+            </span>
           </span>
           <span className={`text-sm font-extrabold ${isPast ? 'text-slate-400' : 'text-brand-900'}`}>
             {formatMoney(slot.price, pitch.currency)}

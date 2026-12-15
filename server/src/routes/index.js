@@ -6,6 +6,7 @@ import healthRoutes from './health.routes.js';
 import paymentRoutes from './payment.routes.js';
 import pitchRoutes from './pitch.routes.js';
 import settingsRoutes from './settings.routes.js';
+import staffRoutes from './staff.routes.js';
 import superAdminRoutes from './superAdmin.routes.js';
 
 const router = Router();
@@ -17,6 +18,7 @@ router.use('/bookings', bookingRoutes);
 router.use('/payments', paymentRoutes);
 router.use('/finance', financeRoutes);
 router.use('/settings', settingsRoutes);
+router.use('/staff', staffRoutes);
 router.use('/super-admin', superAdminRoutes);
 
 export default router;

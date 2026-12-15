@@ -89,21 +89,47 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  const value = useMemo(
-    () => ({
+  const value = useMemo(() => {
+    const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
+    const isSuperAdmin = user?.role === 'super_admin';
+    const isStaff = user?.role === 'staff';
+    const permissions = Array.isArray(user?.staffPermissions) ? user.staffPermissions : [];
+    const canAccessAdminPanel =
+      isAdmin || (isStaff && user?.isActive !== false && permissions.length > 0);
+
+    const hasPermission = (perm) => {
+      if (isAdmin) return true;
+      if (isStaff && user?.isActive !== false) {
+        return permissions.includes(perm);
+      }
+      return false;
+    };
+
+    const hasAnyPermission = (...perms) => {
+      if (isAdmin) return true;
+      if (isStaff && user?.isActive !== false) {
+        return perms.some((p) => permissions.includes(p));
+      }
+      return false;
+    };
+
+    return {
       user,
       isInitializing,
       isAuthenticated: Boolean(user),
-      isAdmin: user?.role === 'admin' || user?.role === 'super_admin',
-      isSuperAdmin: user?.role === 'super_admin',
+      isAdmin,
+      isSuperAdmin,
+      isStaff,
+      canAccessAdminPanel,
+      hasPermission,
+      hasAnyPermission,
       login,
       register,
       logout,
       updateUser,
       refreshUser,
-    }),
-    [user, isInitializing, login, register, logout, updateUser, refreshUser]
-  );
+    };
+  }, [user, isInitializing, login, register, logout, updateUser, refreshUser]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

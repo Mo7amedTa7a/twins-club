@@ -62,6 +62,12 @@ export const login = catchAsync(async (req, res, next) => {
     return next(new AppError('Invalid phone or password', 401));
   }
 
+  if (user.isActive === false) {
+    return next(
+      new AppError('This staff account is disabled. Please contact the club admin.', 403)
+    );
+  }
+
   const accessToken = signAccessToken(user);
   const refreshToken = signRefreshToken(user);
   user.refreshToken = hashToken(refreshToken);
@@ -120,6 +126,12 @@ export const refresh = catchAsync(async (req, res, next) => {
     await User.updateOne({ _id: payload.sub }, { $unset: { refreshToken: 1 } });
     clearRefreshCookie(res);
     return next(new AppError('Session expired, please log in again', 401));
+  }
+
+  if (user.isActive === false) {
+    await User.updateOne({ _id: user._id }, { $unset: { refreshToken: 1 } });
+    clearRefreshCookie(res);
+    return next(new AppError('Account is disabled', 403));
   }
 
   if (!user.memberCode) {

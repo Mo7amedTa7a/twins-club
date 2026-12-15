@@ -20,7 +20,10 @@ import {
   updateAdminBookingStatus,
 } from '../controllers/booking.controller.js';
 import { authenticate, optionalAuthenticate } from '../middlewares/authenticate.js';
-import { authorize } from '../middlewares/authorize.js';
+import {
+  authorizeAnyPermission,
+  authorizePermission,
+} from '../middlewares/authorize.js';
 import { bookingLockLimiter, bookingLookupLimiter } from '../middlewares/rateLimiters.js';
 import { validate } from '../middlewares/validate.js';
 import {
@@ -93,60 +96,60 @@ router.post(
   cancelMyPendingBooking
 );
 
-// Admin & Super Admin operational schedule & booking management endpoints
+// Admin, Super Admin & Authorized Staff operational schedule & booking management endpoints
 router.get(
   '/admin/schedule',
   authenticate,
-  authorize('admin', 'super_admin'),
+  authorizePermission('VIEW_SCHEDULE'),
   validate(adminScheduleQueryValidator, { checkBodyExact: false }),
   getAdminSchedule
 );
 router.get(
   '/admin',
   authenticate,
-  authorize('admin', 'super_admin'),
+  authorizePermission('VIEW_BOOKINGS'),
   validate(adminListBookingsQueryValidator, { checkBodyExact: false }),
   listAdminBookings
 );
 router.post(
   '/admin/manual',
   authenticate,
-  authorize('admin', 'super_admin'),
+  authorizePermission('CREATE_MANUAL_BOOKING'),
   validate(adminManualBookingValidator),
   createAdminManualBooking
 );
 router.get(
   '/admin/member/:memberCode',
   authenticate,
-  authorize('admin', 'super_admin'),
+  authorizeAnyPermission('VIEW_SCHEDULE', 'VIEW_BOOKINGS', 'CREATE_MANUAL_BOOKING'),
   validate(memberCodeParamValidator, { checkBodyExact: false }),
   getAdminMemberByCode
 );
 router.get(
   '/admin/:id',
   authenticate,
-  authorize('admin', 'super_admin'),
+  authorizeAnyPermission('VIEW_BOOKINGS', 'VIEW_SCHEDULE'),
   validate(bookingIdParamValidator, { checkBodyExact: false }),
   getAdminBookingById
 );
 router.patch(
   '/admin/:id/status',
   authenticate,
-  authorize('admin', 'super_admin'),
+  authorizeAnyPermission('REVIEW_CASH_PAYMENTS', 'CANCEL_RESCHEDULE_BOOKINGS'),
   validate(adminUpdateStatusValidator),
   updateAdminBookingStatus
 );
 router.patch(
   '/admin/:id/reschedule',
   authenticate,
-  authorize('admin', 'super_admin'),
+  authorizePermission('CANCEL_RESCHEDULE_BOOKINGS'),
   validate(adminRescheduleValidator),
   rescheduleAdminBooking
 );
 router.post(
   '/admin/:id/collect-remaining',
   authenticate,
-  authorize('admin', 'super_admin'),
+  authorizePermission('REVIEW_CASH_PAYMENTS'),
   validate(adminCollectRemainingValidator),
   collectAdminRemainingBalance
 );

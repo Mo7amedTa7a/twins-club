@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { config } from '../config/env.js';
+import { STAFF_PERMISSIONS } from '../constants/permissions.js';
 
 const MEMBER_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -46,6 +47,19 @@ const userSchema = new mongoose.Schema(
       type: String,
       enum: ['customer', 'staff', 'admin', 'super_admin'],
       default: 'customer',
+    },
+    staffPermissions: {
+      type: [String],
+      enum: STAFF_PERMISSIONS,
+      default: [],
+    },
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
     },
     isVerified: {
       type: Boolean,
