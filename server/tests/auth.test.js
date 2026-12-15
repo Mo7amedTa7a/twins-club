@@ -142,7 +142,23 @@ describe('Phase 1 - Foundation & Auth API', () => {
       .set('Authorization', `Bearer ${accessToken}`);
     assert.equal(meRes.status, 200);
     assert.equal(meRes.body.data.user.phone, testUser.phone);
+    assert.match(meRes.body.data.user.memberCode, /^TCU-[A-Z0-9]{6}$/);
     assert.equal(meRes.body.data.user.passwordHash, undefined);
+
+    // PATCH /api/auth/me updates allowed profile fields and rejects tampered role/points
+    const tamperMe = await request(app)
+      .patch('/api/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ name: 'Hacker', role: 'super_admin' });
+    assert.equal(tamperMe.status, 400);
+
+    const patchMe = await request(app)
+      .patch('/api/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ name: 'Ahmed Updated', email: 'ahmed.updated@example.com' });
+    assert.equal(patchMe.status, 200);
+    assert.equal(patchMe.body.data.user.name, 'Ahmed Updated');
+    assert.equal(patchMe.body.data.user.email, 'ahmed.updated@example.com');
   });
 
   it('7. POST /api/auth/refresh rotates refresh token and revokes session on reuse', async () => {

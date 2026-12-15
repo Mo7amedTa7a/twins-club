@@ -1,11 +1,23 @@
+import dns from 'node:dns';
 import { config } from './config/env.js';
 import { connectDB, disconnectDB } from './config/db.js';
 import { app } from './app.js';
 import { startReminderJob, stopReminderJob } from './jobs/reminder.job.js';
 import {
+  startCloudinaryCleanupJob,
+  stopCloudinaryCleanupJob,
+} from './jobs/cloudinaryCleanup.job.js';
+import {
+  startTelegramBotPolling,
+  stopTelegramBotPolling,
+} from './jobs/telegramBot.job.js';
+import {
   startExpiredLockSweep,
   stopExpiredLockSweep,
 } from './services/booking.service.js';
+
+// Prefer IPv4 first on Windows dual-stack networks so outbound Telegram API calls do not hang on IPv6
+dns.setDefaultResultOrder('ipv4first');
 
 let server;
 let isShuttingDown = false;
@@ -19,6 +31,8 @@ async function shutdown(signal, exitCode = 0) {
   try {
     stopReminderJob();
     stopExpiredLockSweep();
+    stopCloudinaryCleanupJob();
+    stopTelegramBotPolling();
     if (server) {
       await new Promise((resolve) => server.close(resolve));
     }
@@ -55,6 +69,8 @@ async function start() {
 
   startExpiredLockSweep();
   startReminderJob();
+  startCloudinaryCleanupJob();
+  startTelegramBotPolling();
 
   server = app.listen(config.port, () => {
     console.log(`Server running in ${config.env} mode on http://localhost:${config.port}`);

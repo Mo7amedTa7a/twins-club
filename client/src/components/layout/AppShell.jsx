@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { SiteFooter } from './SiteFooter.jsx';
 
 const ROLE_BADGE_AR = {
   super_admin: 'سوبر أدمن',
@@ -90,6 +91,7 @@ export function AppShell({ children }) {
   }
 
   const isBookingPage = location.pathname.startsWith('/book');
+  const isLandingPage = location.pathname === '/';
 
   return (
     <div className="min-h-screen bg-app text-ink flex flex-col overflow-x-clip">
@@ -114,7 +116,7 @@ export function AppShell({ children }) {
             </div>
           </Link>
 
-          {/* Desktop Navigation (lg and above — spacious even with all 5 Super Admin links) */}
+          {/* Desktop Navigation (lg and above - spacious even with all 5 Super Admin links) */}
           <nav aria-label="التنقل الرئيسي" className="hidden lg:flex items-center gap-1.5">
             {navItems.map(({ to, end, label, Icon, highlight }) => {
               const isActive = end
@@ -126,25 +128,23 @@ export function AppShell({ children }) {
                   key={to}
                   to={to}
                   end={end}
-                  className={`relative inline-flex items-center gap-1.5 min-h-10 px-2.5 lg:px-3.5 py-2 rounded-xl text-xs lg:text-sm font-bold transition-colors whitespace-nowrap shrink-0 ${
-                    isActive
-                      ? highlight
-                        ? 'text-amber-900'
-                        : 'text-brand-800'
-                      : highlight
-                        ? 'text-amber-800 hover:bg-amber-50'
-                        : 'text-ink-muted hover:text-ink hover:bg-slate-100/80'
-                  }`}
+                  className={`relative inline-flex items-center gap-1.5 min-h-10 px-2.5 lg:px-3.5 py-2 rounded-xl text-xs lg:text-sm font-bold transition-colors whitespace-nowrap shrink-0 ${isActive
+                    ? highlight
+                      ? 'text-amber-900'
+                      : 'text-brand-800'
+                    : highlight
+                      ? 'text-amber-800 hover:bg-amber-50'
+                      : 'text-ink-muted hover:text-ink hover:bg-slate-100/80'
+                    }`}
                 >
                   {isActive && (
                     <motion.span
                       layoutId="nav-active-pill"
                       transition={{ type: 'spring', stiffness: 450, damping: 34 }}
-                      className={`absolute inset-0 rounded-xl border -z-10 ${
-                        highlight
-                          ? 'bg-amber-50 border-amber-300'
-                          : 'bg-brand-50 border-brand-600/25'
-                      }`}
+                      className={`absolute inset-0 rounded-xl border -z-10 ${highlight
+                        ? 'bg-amber-50 border-amber-300'
+                        : 'bg-brand-50 border-brand-600/25'
+                        }`}
                     />
                   )}
                   <Icon
@@ -163,10 +163,19 @@ export function AppShell({ children }) {
               />
             ) : user ? (
               <div className="flex items-center gap-1.5 ps-2 ms-1 border-s border-line shrink-0">
-                <span className="hidden xl:inline-flex items-center gap-1.5 text-xs font-bold text-brand-900 bg-brand-50/70 border border-brand-600/20 px-2.5 py-1.5 rounded-xl">
-                  <UserCheck className="w-3.5 h-3.5 text-brand-700 shrink-0" aria-hidden="true" />
+                <NavLink
+                  to="/profile"
+                  title="ملفي الشخصي وحجوزاتي ونقاطي"
+                  className={({ isActive }) =>
+                    `inline-flex items-center gap-1.5 min-h-10 text-xs font-bold px-2.5 py-1.5 rounded-xl border transition-colors ${isActive
+                      ? 'bg-brand-700 border-brand-800 text-white shadow-xs'
+                      : 'text-brand-900 bg-brand-50/70 border-brand-600/20 hover:bg-brand-100/80'
+                    }`
+                  }
+                >
+                  <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span className="max-w-[110px] truncate">{user.name}</span>
-                </span>
+                </NavLink>
                 <button
                   type="button"
                   onClick={handleLogout}
@@ -230,19 +239,23 @@ export function AppShell({ children }) {
             >
               <nav aria-label="قائمة الجوال" className="px-4 py-3 space-y-1.5">
                 {user && (
-                  <div className="flex items-center justify-between gap-2 rounded-xl bg-brand-50/70 border border-brand-600/20 px-3.5 py-2.5 mb-2">
+                  <Link
+                    to="/profile"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="flex items-center justify-between gap-2 rounded-xl bg-brand-50/80 hover:bg-brand-100/80 border border-brand-600/25 px-3.5 py-2.5 mb-2 transition-colors"
+                  >
                     <div className="min-w-0">
                       <span className="block text-sm font-extrabold text-brand-900 truncate">
                         {user.name}
                       </span>
-                      <span className="block text-[11px] text-ink-muted" dir="ltr">
-                        {user.phone}
+                      <span className="block text-[11px] text-brand-700 font-bold">
+                        ملفي الشخصي وأكواد الحجز ←
                       </span>
                     </div>
                     <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-white border border-brand-600/20 text-brand-800 shrink-0">
                       {ROLE_BADGE_AR[user.role] || user.role}
                     </span>
-                  </div>
+                  </Link>
                 )}
 
                 {navItems.map(({ to, end, label, Icon, highlight }) => {
@@ -255,20 +268,18 @@ export function AppShell({ children }) {
                       key={to}
                       to={to}
                       end={end}
-                      className={`flex items-center gap-3 min-h-11 px-3.5 py-2.5 rounded-xl text-sm font-bold transition-colors ${
-                        isActive
-                          ? highlight
-                            ? 'bg-amber-50 text-amber-900 border border-amber-300'
-                            : 'bg-brand-50 text-brand-800 border border-brand-600/25'
-                          : highlight
-                            ? 'text-amber-800 hover:bg-amber-50'
-                            : 'text-ink hover:bg-slate-100'
-                      }`}
+                      className={`flex items-center gap-3 min-h-11 px-3.5 py-2.5 rounded-xl text-sm font-bold transition-colors ${isActive
+                        ? highlight
+                          ? 'bg-amber-50 text-amber-900 border border-amber-300'
+                          : 'bg-brand-50 text-brand-800 border border-brand-600/25'
+                        : highlight
+                          ? 'text-amber-800 hover:bg-amber-50'
+                          : 'text-ink hover:bg-slate-100'
+                        }`}
                     >
                       <Icon
-                        className={`w-4 h-4 shrink-0 ${
-                          highlight ? 'text-accent-600' : isActive ? 'text-brand-700' : 'text-ink-muted'
-                        }`}
+                        className={`w-4 h-4 shrink-0 ${highlight ? 'text-accent-600' : isActive ? 'text-brand-700' : 'text-ink-muted'
+                          }`}
                         aria-hidden="true"
                       />
                       <span>{label}</span>
@@ -307,34 +318,17 @@ export function AppShell({ children }) {
         </AnimatePresence>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 sm:py-8 min-w-0">
+      <main
+        className={
+          isLandingPage
+            ? 'flex-1 w-full min-w-0 px-0 pt-0 pb-8 md:max-w-7xl md:mx-auto md:px-6 md:py-8'
+            : 'flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 sm:py-8 min-w-0'
+        }
+      >
         {children}
       </main>
 
-      <footer className="border-t border-line bg-surface mt-8">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-ink-muted text-center sm:text-right">
-          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-            <img
-              src="/twins-club-logo.jpg"
-              alt="Twins Club"
-              className="h-7 w-7 rounded-lg object-cover border border-line"
-            />
-            <span className="font-bold text-ink">Twins Club</span>
-            <span>• ملعبان، مطاعم، كافيه وبلايستيشن</span>
-          </div>
-          <div className="flex items-center gap-4 font-semibold">
-            <Link to="/" className="hover:text-brand-700">
-              الرئيسية
-            </Link>
-            <Link to="/book" className="hover:text-brand-700">
-              احجز ملعبك
-            </Link>
-            <Link to="/lookup" className="hover:text-brand-700">
-              حجزي ونقاطي
-            </Link>
-          </div>
-        </div>
-      </footer>
+      <SiteFooter user={user} isAdmin={isAdmin} />
     </div>
   );
 }

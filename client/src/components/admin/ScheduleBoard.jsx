@@ -1,11 +1,14 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  ArrowLeft,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Lock,
   Plus,
   RefreshCw,
+  Repeat,
   UserCheck,
 } from 'lucide-react';
 import {
@@ -28,125 +31,185 @@ export function ScheduleBoard({
   onRetry,
   onOpenWalkIn,
   onSelectBooking,
+  onGoToBookings,
 }) {
-  const timelineHours = useMemo(() => {
+  const [selectedPitchId, setSelectedPitchId] = useState('');
+
+  // Keep an active pitch tab selected cleanly
+  useEffect(() => {
+    if (schedule.length === 0) return;
+    setSelectedPitchId((curr) =>
+      schedule.some((entry) => entry.pitch.id === curr) ? curr : schedule[0].pitch.id
+    );
+  }, [schedule]);
+
+  const activeEntry = useMemo(
+    () => schedule.find((e) => e.pitch.id === selectedPitchId) || schedule[0] || null,
+    [schedule, selectedPitchId]
+  );
+
+  const pitchSummaries = useMemo(() => {
     const map = new Map();
     for (const entry of schedule) {
-      for (const slot of entry.slots || []) {
-        if (!map.has(slot.startHour)) {
-          map.set(slot.startHour, {
-            startHour: slot.startHour,
-            startTimeLabel: slot.startTimeLabel,
-            endTimeLabel: slot.endTimeLabel,
-            isNextDay: slot.isNextDay,
-          });
-        }
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => a.startHour - b.startHour);
-  }, [schedule]);
-
-  const bookingLookupByPitch = useMemo(() => {
-    const byPitch = new Map();
-    for (const entry of schedule) {
-      const bMap = new Map();
+      const bookingMap = new Map();
       for (const b of entry.bookings || []) {
-        bMap.set(b.id, b);
+        bookingMap.set(b.id, b);
       }
-      const sMap = new Map();
-      let bookedHours = 0;
-      for (const s of entry.slots || []) {
-        sMap.set(s.startHour, s);
-        if (s.bookingId) bookedHours += 1;
+
+      let available = 0;
+      let pending = 0;
+      let booked = 0;
+      let past = 0;
+
+      for (const slot of entry.slots || []) {
+        if (slot.status === 'AVAILABLE') available += 1;
+        else if (
+          slot.status === 'PENDING_PAYMENT' ||
+          slot.status === 'PENDING_ADMIN_REVIEW' ||
+          slot.status === 'DRAFT_LOCKED'
+        ) {
+          pending += 1;
+        } else if (slot.status === 'BOOKED') booked += 1;
+        else past += 1;
       }
-      byPitch.set(entry.pitch.id, {
-        bMap,
-        sMap,
-        bookedHours,
-        totalHours: (entry.slots || []).length,
+
+      map.set(entry.pitch.id, {
+        bookingMap,
+        available,
+        pending,
+        booked,
+        past,
+        total: (entry.slots || []).length,
       });
     }
-    return byPitch;
+    return map;
   }, [schedule]);
 
-  const renderSlotCell = (pitch, slot, booking) => {
-    if (!slot) {
-      return (
-        <div className="h-16 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 flex items-center justify-center text-xs text-slate-400">
-          مغلق
-        </div>
-      );
-    }
+  const activeSummary = activeEntry ? pitchSummaries.get(activeEntry.pitch.id) : null;
+
+  const renderSlotCard = (pitch, slot, booking) => {
+    const isPast = slot.status === 'PAST';
+    const isAvailable = !booking && slot.status === 'AVAILABLE';
+    const isAwaitingReview = booking?.status === 'PENDING_ADMIN_REVIEW';
+    const isDraftLocked = booking?.status === 'DRAFT_LOCKED';
+    const isPending =
+      booking?.status === 'PENDING_PAYMENT' || isAwaitingReview || isDraftLocked;
+    const hasRemaining = (booking?.remainingOnSite || 0) > 0;
 
     if (booking) {
-      const isPending = booking.status === 'PENDING_PAYMENT';
-      const hasRemaining = booking.remainingOnSite > 0;
       return (
         <motion.button
+          key={slot.startHour}
           type="button"
-          whileHover={{ y: -1 }}
+          whileHover={{ y: -2 }}
           whileTap={{ scale: 0.985 }}
           onClick={() => onSelectBooking(booking)}
-          className={`w-full text-right rounded-xl border p-2.5 min-h-16 transition-all cursor-pointer flex flex-col justify-between shadow-2xs ${isPending
-              ? 'bg-amber-50 border-amber-300 hover:border-amber-500 text-amber-950'
-              : 'bg-brand-50/85 border-brand-600/40 hover:border-brand-700 hover:shadow-sm text-ink'
+          className={`w-full text-right rounded-2xl border p-3.5 min-h-[104px] transition-all cursor-pointer flex flex-col justify-between gap-2 shadow-2xs ${isPending
+              ? 'bg-amber-50/90 border-amber-300 hover:border-amber-500 text-amber-950'
+              : 'bg-brand-50/85 border-brand-600/35 hover:border-brand-700 hover:shadow-sm text-ink'
             }`}
         >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-brand-950">
+              <Clock className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
+              <span>{formatSlotRangeAr(slot.startTimeLabel, slot.endTimeLabel)}</span>
+            </span>
+
+            <Badge tone={isPending ? 'warning' : hasRemaining ? 'brand' : 'success'}>
+              {isAwaitingReview
+                ? 'مراجعة إيصال'
+                : isDraftLocked
+                  ? 'قيد الدفع (10د)'
+                  : isPending
+                    ? 'بانتظار التأكيد'
+                    : hasRemaining
+                      ? `متبقي ${formatMoney(booking.remainingOnSite, booking.currency)}`
+                      : 'مدفوع بالكامل'}
+            </Badge>
+          </div>
+
           <div className="flex items-center justify-between gap-2 min-w-0">
-            <span className="font-extrabold text-xs truncate flex items-center gap-1.5 min-w-0">
+            <span className="font-extrabold text-sm truncate flex items-center gap-1.5 min-w-0">
               {isPending ? (
                 <Lock className="w-3.5 h-3.5 text-accent-600 shrink-0" aria-hidden="true" />
               ) : (
                 <UserCheck className="w-3.5 h-3.5 text-brand-700 shrink-0" aria-hidden="true" />
               )}
-              <span className="truncate">{booking.customerName}</span>
+              <span className="truncate">{booking.customerName || 'قيد إدخال البيانات'}</span>
             </span>
-            <Badge tone={isPending ? 'warning' : hasRemaining ? 'brand' : 'success'} className="shrink-0">
-              {isPending
-                ? 'معلّق'
-                : hasRemaining
-                  ? `متبقي ${formatMoney(booking.remainingOnSite, booking.currency)}`
-                  : 'مدفوع'}
-            </Badge>
+            {booking.customerPhone && (
+              <span className="text-[11px] font-bold text-ink-muted shrink-0" dir="ltr">
+                {booking.customerPhone}
+              </span>
+            )}
           </div>
-          <div className="flex items-center justify-between gap-2 text-[11px] text-ink-muted mt-1">
-            <span dir="ltr">{booking.customerPhone}</span>
-            <span className="font-semibold">{booking.durationHours} س</span>
+
+          <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-ink-muted pt-1 border-t border-black/5">
+            <span dir="ltr">{booking.bookingCode}</span>
+            <span className="inline-flex items-center gap-1">
+              {booking.isRecurring && (
+                <span className="inline-flex items-center gap-0.5 text-brand-700 font-bold">
+                  <Repeat className="w-3 h-3" aria-hidden="true" />
+                  {booking.seriesWeekIndex}/{booking.seriesTotalWeeks}
+                </span>
+              )}
+              <span>• {booking.durationHours} س</span>
+              <span className="text-brand-700 font-bold">• إدارة / إلغاء</span>
+            </span>
           </div>
         </motion.button>
       );
     }
 
-    const isPast = slot.status === 'PAST';
     return (
       <motion.button
+        key={slot.startHour}
         type="button"
         disabled={isPast}
-        whileHover={isPast ? undefined : { y: -1 }}
-        whileTap={isPast ? undefined : { scale: 0.985 }}
+        whileHover={isAvailable ? { y: -2 } : undefined}
+        whileTap={isAvailable ? { scale: 0.985 } : undefined}
         onClick={() => onOpenWalkIn({ pitch, date, startTime: slot.startTimeLabel })}
-        className={`w-full rounded-xl border p-2.5 min-h-16 transition-all flex items-center justify-between gap-2 text-xs ${isPast
-            ? 'bg-slate-50 border-slate-200/70 text-slate-400 cursor-not-allowed'
-            : 'bg-emerald-50/55 border-emerald-200 hover:bg-emerald-50 hover:border-turf-600 text-turf-700 cursor-pointer'
+        className={`w-full text-right rounded-2xl border p-3.5 min-h-[104px] transition-all flex flex-col justify-between gap-2 ${isPast
+            ? 'bg-slate-50 border-slate-200/80 text-slate-400 cursor-not-allowed'
+            : 'bg-emerald-50/55 border-emerald-200 hover:bg-emerald-50 hover:border-turf-600 hover:shadow-sm text-ink cursor-pointer'
           }`}
       >
-        <span className="font-bold flex items-center gap-1">
-          {!isPast && <Plus className="w-3.5 h-3.5" aria-hidden="true" />}
-          <span>{isPast ? 'منتهي' : 'حجز سريع'}</span>
-        </span>
-        <span className="font-extrabold">{formatMoney(slot.price, pitch.currency)}</span>
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold">
+            <Clock className="w-3.5 h-3.5 shrink-0 opacity-70" aria-hidden="true" />
+            <span>{formatSlotRangeAr(slot.startTimeLabel, slot.endTimeLabel)}</span>
+          </span>
+          {slot.isNextDay && (
+            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-brand-50 text-brand-700">
+              اليوم التالي
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-2 pt-2">
+          <span
+            className={`text-xs font-extrabold flex items-center gap-1 ${isPast ? 'text-slate-400' : 'text-turf-700'
+              }`}
+          >
+            {!isPast && <Plus className="w-3.5 h-3.5" aria-hidden="true" />}
+            <span>{isPast ? 'انتهى الوقت' : 'متاح • حجز سريع'}</span>
+          </span>
+          <span className={`text-sm font-extrabold ${isPast ? 'text-slate-400' : 'text-brand-900'}`}>
+            {formatMoney(slot.price, pitch.currency)}
+          </span>
+        </div>
       </motion.button>
     );
   };
 
   return (
-    <section className="bg-surface border border-line rounded-2xl p-4 sm:p-5 space-y-4 shadow-2xs">
+    <section className="bg-surface border border-line rounded-2xl p-4 sm:p-5 space-y-5 shadow-2xs">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-line/70">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-line/70">
         <div>
-          <h2 className="text-base font-extrabold text-ink">جدول الملاعب اليومي</h2>
+          <h2 className="text-base font-extrabold text-ink">جدول الساعات لكل ملعب</h2>
           <p className="text-xs text-ink-muted mt-0.5">
-            {formatDateAr(date)} - اضغط على أي ساعة خضراء لإضافة حجز سريع، أو على أي حجز قائم للتحصيل والإدارة.
+            {formatDateAr(date)} • اختر الملعب لعرض ساعاته فقط بوضوح وإضافة أو تأكيد أي حجز.
           </p>
         </div>
 
@@ -198,13 +261,25 @@ export function ScheduleBoard({
           >
             <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
           </Button>
+
+          {onGoToBookings && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={onGoToBookings}
+              className="shrink-0"
+            >
+              <span>كل الحجوزات بالأيام</span>
+              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+            </Button>
+          )}
         </div>
       </div>
 
       {isLoading && (
-        <div className="space-y-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
           {Array.from({ length: 8 }).map((_, i) => (
-            <Skeleton key={i} className="h-16 w-full rounded-xl" />
+            <Skeleton key={i} className="h-[104px] w-full rounded-2xl" />
           ))}
         </div>
       )}
@@ -224,99 +299,87 @@ export function ScheduleBoard({
         </div>
       )}
 
-      {!isLoading && !error && schedule.length > 0 && (
-        <>
-          {/* Desktop Unified Dual/Multi-Pitch Matrix */}
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full border-separate border-spacing-y-2 border-spacing-x-2">
-              <thead>
-                <tr>
-                  <th className="text-right text-xs font-bold text-ink-muted pb-1 w-40">
-                    الميعاد
-                  </th>
-                  {schedule.map((entry) => {
-                    const stats = bookingLookupByPitch.get(entry.pitch.id);
-                    return (
-                      <th
-                        key={entry.pitch.id}
-                        className="text-right text-xs font-bold text-brand-900 pb-1"
-                      >
-                        <div className="stadium-hero-bg text-white rounded-xl px-4 py-3 flex items-center justify-between shadow-xs">
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-extrabold">{entry.pitch.name}</span>
-                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-white/15">
-                              {entry.pitch.type}
-                            </span>
-                          </div>
-                          <span className="text-[11px] font-semibold text-blue-100">
-                            مشغول {stats?.bookedHours || 0} / {stats?.totalHours || 0} س
-                          </span>
-                        </div>
-                      </th>
-                    );
-                  })}
-                </tr>
-              </thead>
-              <tbody>
-                {timelineHours.map((row) => (
-                  <tr key={row.startHour}>
-                    <td className="align-middle text-xs font-extrabold text-ink whitespace-nowrap px-2">
-                      <div>{formatSlotRangeAr(row.startTimeLabel, row.endTimeLabel)}</div>
-                      {row.isNextDay && (
-                        <span className="inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-brand-50 text-brand-700">
-                          اليوم التالي
-                        </span>
-                      )}
-                    </td>
-                    {schedule.map((entry) => {
-                      const lookup = bookingLookupByPitch.get(entry.pitch.id);
-                      const slot = lookup?.sMap.get(row.startHour);
-                      const booking = slot?.bookingId ? lookup.bMap.get(slot.bookingId) : null;
-                      return (
-                        <td key={entry.pitch.id} className="align-top">
-                          {renderSlotCell(entry.pitch, slot, booking)}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Mobile Pitch-by-Pitch Cards */}
-          <div className="md:hidden space-y-6">
+      {!isLoading && !error && activeEntry && (
+        <div className="space-y-4">
+          {/* Separated Pitch Switcher Tabs (One pitch in view at a time - zero confusion) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="tablist" aria-label="اختر الملعب">
             {schedule.map((entry) => {
-              const lookup = bookingLookupByPitch.get(entry.pitch.id);
+              const summary = pitchSummaries.get(entry.pitch.id);
+              const active = entry.pitch.id === activeEntry.pitch.id;
               return (
-                <div key={entry.pitch.id} className="space-y-2.5">
-                  <div className="stadium-hero-bg text-white rounded-xl px-3.5 py-3 flex items-center justify-between">
-                    <span className="text-sm font-extrabold">{entry.pitch.name}</span>
-                    <span className="text-xs font-bold bg-white/15 px-2 py-0.5 rounded-md">
-                      {entry.pitch.type} • {lookup?.bookedHours || 0}/{lookup?.totalHours || 0} س
+                <button
+                  key={entry.pitch.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setSelectedPitchId(entry.pitch.id)}
+                  className={`text-right rounded-2xl border p-4 transition-all cursor-pointer flex items-center justify-between gap-3 ${active
+                      ? 'stadium-hero-bg text-white border-brand-900 shadow-md'
+                      : 'bg-app border-line text-ink hover:border-brand-600/40 hover:bg-brand-50/40'
+                    }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm sm:text-base font-extrabold truncate">
+                        {entry.pitch.name}
+                      </span>
+                      <span
+                        className={`text-[11px] font-bold px-2 py-0.5 rounded-md ${active ? 'bg-white/15 text-white' : 'bg-slate-200 text-ink-muted'
+                          }`}
+                      >
+                        {entry.pitch.type}
+                      </span>
+                    </div>
+                    <p className={`text-xs mt-1 ${active ? 'text-blue-100' : 'text-ink-muted'}`}>
+                      متاح {summary?.available || 0} ساعة • محجوز {(summary?.booked || 0) + (summary?.pending || 0)} ساعة
+                    </p>
+                  </div>
+
+                  {(summary?.pending || 0) > 0 && (
+                    <span
+                      className={`text-[11px] font-extrabold px-2.5 py-1 rounded-full shrink-0 ${active
+                          ? 'bg-amber-400 text-brand-950'
+                          : 'bg-amber-100 text-amber-900 border border-amber-300'
+                        }`}
+                    >
+                      {summary.pending} معلّق
                     </span>
-                  </div>
-                  <div className="space-y-2">
-                    {entry.slots.map((slot) => {
-                      const booking = slot.bookingId ? lookup?.bMap.get(slot.bookingId) : null;
-                      return (
-                        <div key={slot.startHour} className="space-y-1">
-                          <div className="text-[11px] font-bold text-ink-muted flex items-center gap-1.5">
-                            <span>{formatSlotRangeAr(slot.startTimeLabel, slot.endTimeLabel)}</span>
-                            {slot.isNextDay && (
-                              <span className="text-[10px] text-brand-700">(اليوم التالي)</span>
-                            )}
-                          </div>
-                          {renderSlotCell(entry.pitch, slot, booking)}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
+                  )}
+                </button>
               );
             })}
           </div>
-        </>
+
+          {/* Compact Status Counter Strip for Selected Pitch Only */}
+          {activeSummary && (
+            <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+              <span className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-turf-700">
+                متاح للحجز: {activeSummary.available} س
+              </span>
+              <span className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900">
+                بانتظار التأكيد: {activeSummary.pending} س
+              </span>
+              <span className="px-3 py-1.5 rounded-xl bg-brand-50 border border-brand-200 text-brand-900">
+                مؤكد: {activeSummary.booked} س
+              </span>
+              {activeSummary.past > 0 && (
+                <span className="px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-ink-muted">
+                  منتهي: {activeSummary.past} س
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Simple Clean Grid of Hour Cards for ONLY the Selected Pitch */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            {(activeEntry.slots || []).map((slot) => {
+              const booking = slot.bookingId
+                ? activeSummary?.bookingMap.get(slot.bookingId) || null
+                : null;
+              return renderSlotCard(activeEntry.pitch, slot, booking);
+            })}
+          </div>
+        </div>
       )}
     </section>
   );

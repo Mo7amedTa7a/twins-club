@@ -2,14 +2,20 @@ import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
+  Award,
+  Calendar,
   Check,
   CheckCircle2,
   Clock,
   Copy,
+  Phone,
   Receipt,
+  Repeat,
   Search,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { CLUB_CONTACT } from '../../config/clubContact.js';
+import { useAuth } from '../../context/AuthContext.jsx';
 import {
   formatDateAr,
   formatMoney,
@@ -30,7 +36,8 @@ function formatCountdown(ms) {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-export function BookingReceipt({ booking, payment, onNewBooking }) {
+export function BookingReceipt({ booking, bookings = [], series = null, payment, onNewBooking }) {
+  const { isAuthenticated } = useAuth();
   const [copied, setCopied] = useState(false);
   const [remainingMs, setRemainingMs] = useState(() =>
     booking?.lockExpiresAt ? Math.max(0, new Date(booking.lockExpiresAt).getTime() - Date.now()) : 0
@@ -44,10 +51,12 @@ export function BookingReceipt({ booking, payment, onNewBooking }) {
     return () => clearInterval(timer);
   }, [booking]);
 
+  const primaryCode = series?.seriesCode || booking?.bookingCode;
+
   const handleCopyCode = async () => {
-    if (!booking?.bookingCode) return;
+    if (!primaryCode) return;
     try {
-      await navigator.clipboard.writeText(booking.bookingCode);
+      await navigator.clipboard.writeText(primaryCode);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -56,6 +65,16 @@ export function BookingReceipt({ booking, payment, onNewBooking }) {
   };
 
   const isConfirmed = booking.status === 'CONFIRMED';
+  const isSeries = Boolean(series && bookings.length > 1);
+  const displayTotalAmount = isSeries ? series.totalAmount : booking.totalAmount;
+  const displayDeposit = isSeries
+    ? isConfirmed
+      ? series.depositPaid
+      : series.depositRequired
+    : isConfirmed
+      ? booking.depositPaid
+      : booking.depositRequired;
+  const displayRemaining = isSeries ? series.remainingOnSite : booking.remainingOnSite;
   const progressPct = Math.min(100, Math.max(0, (remainingMs / LOCK_TTL_FALLBACK_MS) * 100));
 
   return (
@@ -85,15 +104,23 @@ export function BookingReceipt({ booking, payment, onNewBooking }) {
             </motion.div>
             <div>
               <h2 className="text-lg sm:text-xl font-extrabold">
-                {isConfirmed ? 'تم تأكيد حجزك بنجاح' : 'تم تثبيت ميعادك مؤقتاً'}
+                {isSeries
+                  ? isConfirmed
+                    ? `تم تأكيد حجزك المتكرر (${bookings.length} أسابيع)`
+                    : `تم تثبيت ${bookings.length} أسابيع متكررة مؤقتاً`
+                  : isConfirmed
+                    ? 'تم تأكيد حجزك بنجاح'
+                    : 'تم تثبيت ميعادك مؤقتاً'}
               </h2>
               <p className="text-xs text-blue-100 mt-0.5">
-                احتفظ بكود الحجز للمتابعة أو تأكيد العربون عند البوابة.
+                {isSeries
+                  ? 'حجز أسبوعي متكرر • الدفع بالكامل مقدماً عبر كود السلسلة الرسمي.'
+                  : 'احتفظ بكود الحجز للمتابعة أو تأكيد العربون عند البوابة.'}
               </p>
             </div>
           </div>
           <Badge tone={isConfirmed ? 'success' : 'warning'} className="self-start sm:self-center">
-            {translateBookingStatus(booking.status)}
+            {isSeries && !isConfirmed ? 'بانتظار الدفع الكامل' : translateBookingStatus(booking.status)}
           </Badge>
         </div>
       </div>
@@ -106,12 +133,14 @@ export function BookingReceipt({ booking, payment, onNewBooking }) {
       </div>
 
       <div className="px-6 sm:px-7 pb-7 pt-2 space-y-5">
-        {/* Booking Code Highlight */}
+        {/* Booking / Series Code Highlight */}
         <div className="rounded-2xl bg-brand-50 border border-brand-600/25 p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <span className="block text-xs font-semibold text-ink-muted">كود الحجز الرسمي</span>
+            <span className="block text-xs font-semibold text-ink-muted">
+              {isSeries ? 'كود السلسلة الأسبوعية الرسمي' : 'كود الحجز الرسمي'}
+            </span>
             <span className="block text-2xl font-extrabold tracking-wider text-brand-900 mt-0.5" dir="ltr">
-              {booking.bookingCode}
+              {primaryCode}
             </span>
           </div>
           <Button variant="secondary" size="sm" onClick={handleCopyCode}>
@@ -136,7 +165,9 @@ export function BookingReceipt({ booking, payment, onNewBooking }) {
               <div className="flex items-center gap-2.5 text-sm text-amber-950">
                 <Clock className="w-5 h-5 text-accent-600 shrink-0" aria-hidden="true" />
                 <div>
-                  <span className="font-extrabold block">مهلة إتمام العربون</span>
+                  <span className="font-extrabold block">
+                    {isSeries ? 'مهلة إتمام الدفع الكامل' : 'مهلة إتمام العربون'}
+                  </span>
                   <span className="text-xs text-amber-900">
                     سيتحرر الميعاد تلقائياً إذا لم يُؤكَّد الدفع قبل انتهاء العدّاد.
                   </span>
@@ -193,31 +224,102 @@ export function BookingReceipt({ booking, payment, onNewBooking }) {
           </div>
         </div>
 
+        {/* Recurring Weekly Schedule Breakdown */}
+        {isSeries && (
+          <div className="rounded-2xl border border-brand-600/20 bg-brand-50/40 p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-brand-900">
+              <span className="inline-flex items-center gap-1.5">
+                <Repeat className="w-4 h-4 text-brand-700" aria-hidden="true" />
+                <span>الأسابيع المحجوزة في هذه السلسلة</span>
+              </span>
+              <span>{bookings.length} أسابيع</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {bookings.map((occ) => (
+                <div
+                  key={occ.bookingCode}
+                  className="rounded-xl bg-white border border-line px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div>
+                    <span className="font-bold text-ink block">{formatDateAr(occ.date)}</span>
+                    <span className="text-[11px] text-ink-muted" dir="ltr">
+                      {occ.bookingCode}
+                    </span>
+                  </div>
+                  <Badge tone="brand">أسبوع {occ.seriesWeekIndex}</Badge>
+                </div>
+              ))}
+            </div>
+            {series.skippedWeeks?.length > 0 && (
+              <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 font-medium">
+                تم تخطي {series.skippedWeeks.length} أسبوع محجوز مسبقاً لإكمال الحجز في الأسابيع المتاحة فقط.
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Financial Summary */}
         <div className="rounded-2xl border border-line p-4 space-y-2 text-sm">
           <div className="flex justify-between text-ink-muted">
-            <span>إجمالي الحجز ({booking.durationHours} ساعة)</span>
+            <span>
+              إجمالي الحجز ({booking.durationHours} ساعة
+              {isSeries ? ` × ${bookings.length} أسابيع` : ''})
+            </span>
             <span className="font-bold text-ink">
-              {formatMoney(booking.totalAmount, booking.currency)}
+              {formatMoney(displayTotalAmount, booking.currency)}
             </span>
           </div>
           <div className="flex justify-between">
             <span className="font-extrabold text-brand-900">
-              {isConfirmed ? 'العربون المدفوع' : 'العربون المطلوب'}
+              {isSeries
+                ? isConfirmed
+                  ? 'المدفوع مقدماً بالكامل'
+                  : 'المطلوب دفعه الآن (كامل الأسابيع مقدماً)'
+                : isConfirmed
+                  ? 'العربون المدفوع'
+                  : 'العربون المطلوب'}
             </span>
             <span className="font-extrabold text-brand-700">
-              {formatMoney(
-                isConfirmed ? booking.depositPaid : booking.depositRequired,
-                booking.currency
-              )}
+              {formatMoney(displayDeposit, booking.currency)}
             </span>
           </div>
           <div className="flex justify-between pt-2 border-t border-line">
             <span className="font-bold text-ink">المتبقي عند الحضور للنادي</span>
             <span className="font-extrabold text-accent-600">
-              {formatMoney(booking.remainingOnSite, booking.currency)}
+              {formatMoney(displayRemaining, booking.currency)}
             </span>
           </div>
+        </div>
+
+        {!isAuthenticated && !booking.isFreeRewardBooking && (
+          <div className="rounded-2xl border border-amber-300 bg-amber-50/90 p-3.5 flex flex-wrap items-center justify-between gap-2.5 text-xs text-amber-950">
+            <div className="flex items-start gap-2">
+              <Award className="w-4 h-4 text-accent-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>ملاحظة:</strong> تم هذا الحجز بدون تسجيل دخول لذلك <strong>لن تُحتسب نقاط ولاء</strong> عليه. سجّل حساباً مجاناً لحفظ حجوزاتك وكسب النقاط في المرات القادمة.
+              </span>
+            </div>
+            <Link
+              to="/login"
+              className="font-extrabold text-brand-800 bg-white border border-amber-300 px-3 py-1.5 rounded-xl hover:bg-brand-50 transition-colors whitespace-nowrap"
+            >
+              إنشاء حساب / دخول ←
+            </Link>
+          </div>
+        )}
+
+        <div className="rounded-2xl border border-brand-600/20 bg-brand-50/50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 font-bold text-brand-950">
+            <Phone className="w-4 h-4 text-brand-700 shrink-0" aria-hidden="true" />
+            <span>دعم الحجز والتواصل مع إدارة الملعب:</span>
+          </div>
+          <a
+            href={CLUB_CONTACT.supportTel}
+            dir="ltr"
+            className="font-extrabold text-sm text-brand-800 hover:text-brand-600 hover:underline tracking-wide"
+          >
+            {CLUB_CONTACT.supportPhone}
+          </a>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">

@@ -14,6 +14,7 @@ export const DEFAULT_PLATFORM_SETTINGS = Object.freeze({
   pointsPerBooking: 50, // Registered users earn 50 points per confirmed booking
   freeBookingThreshold: 5000, // Reaching 5000 points unlocks a free booking reward
   loyaltyEnabled: true,
+  cashWalletNumber: '01067325586',
   currency: 'EGP',
 });
 
@@ -63,6 +64,12 @@ const platformSettingsSchema = new mongoose.Schema(
     loyaltyEnabled: {
       type: Boolean,
       default: DEFAULT_PLATFORM_SETTINGS.loyaltyEnabled,
+    },
+    cashWalletNumber: {
+      type: String,
+      trim: true,
+      default: DEFAULT_PLATFORM_SETTINGS.cashWalletNumber,
+      maxlength: [30, 'cashWalletNumber cannot exceed 30 characters'],
     },
     currency: {
       type: String,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Award, Gift } from 'lucide-react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { BookingHero } from '../components/booking/BookingHero.jsx';
 import { BookingReceipt } from '../components/booking/BookingReceipt.jsx';
 import { BookingSummaryPanel } from '../components/booking/BookingSummaryPanel.jsx';
@@ -17,6 +17,7 @@ import {
 } from '../utils/bookingPricing.js';
 
 export function BookingPage({ onNotify }) {
+  const navigate = useNavigate();
   const { user, isAuthenticated } = useAuth();
   const { settings: platformSettings } = usePlatformSettings();
   const [searchParams] = useSearchParams();
@@ -37,6 +38,11 @@ export function BookingPage({ onNotify }) {
 
   const [loyalty, setLoyalty] = useState(null);
   const [selectedRewardCode, setSelectedRewardCode] = useState('');
+
+  const [repeatWeeks, setRepeatWeeks] = useState(1);
+  const [recurringPreview, setRecurringPreview] = useState(null);
+  const [isLoadingPreview, setIsLoadingPreview] = useState(false);
+  const [previewError, setPreviewError] = useState(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [receipt, setReceipt] = useState(null);
@@ -71,17 +77,65 @@ export function BookingPage({ onNotify }) {
     }
   }, [selectedSlots.length, selectedRewardCode]);
 
+  // Free reward cannot be combined with weekly recurring series
+  useEffect(() => {
+    if (selectedRewardCode && repeatWeeks > 1) {
+      setRepeatWeeks(1);
+    }
+  }, [selectedRewardCode, repeatWeeks]);
+
   const isUsingFreeReward = Boolean(selectedRewardCode && selectedSlots.length === 1);
 
   const pricing = useMemo(
     () =>
       calculateSelectionPricing(selectedPitch, selectedSlots, platformSettings, {
         isFreeReward: isUsingFreeReward,
+        fullPrepayment: repeatWeeks > 1 && !isUsingFreeReward,
       }),
-    [selectedPitch, selectedSlots, platformSettings, isUsingFreeReward]
+    [selectedPitch, selectedSlots, platformSettings, isUsingFreeReward, repeatWeeks]
   );
 
   const currentStep = pricing ? 3 : selectedPitchId ? 2 : 1;
+
+  const fetchRecurringPreview = useCallback(async () => {
+    if (!selectedPitchId || !selectedDate || !pricing || repeatWeeks <= 1 || isUsingFreeReward) {
+      setRecurringPreview(null);
+      setPreviewError(null);
+      return;
+    }
+
+    setIsLoadingPreview(true);
+    setPreviewError(null);
+    try {
+      const res = await api.get(`/pitches/${selectedPitchId}/recurring-preview`, {
+        params: {
+          date: selectedDate,
+          startTime: pricing.startTime,
+          durationHours: pricing.durationHours,
+          weeks: repeatWeeks,
+        },
+      });
+      setRecurringPreview(res.data?.data?.preview || null);
+    } catch (err) {
+      setRecurringPreview(null);
+      setPreviewError(
+        err.response?.data?.message || 'تعذر التحقق من توفر الأسابيع القادمة.'
+      );
+    } finally {
+      setIsLoadingPreview(false);
+    }
+  }, [
+    selectedPitchId,
+    selectedDate,
+    pricing?.startTime,
+    pricing?.durationHours,
+    repeatWeeks,
+    isUsingFreeReward,
+  ]);
+
+  useEffect(() => {
+    fetchRecurringPreview();
+  }, [fetchRecurringPreview]);
 
   const loadMyLoyalty = useCallback(async () => {
     if (!isAuthenticated) {
@@ -146,77 +200,115 @@ export function BookingPage({ onNotify }) {
   useEffect(() => {
     clearSelection();
     setSelectedRewardCode('');
+    setRepeatWeeks(1);
+    setRecurringPreview(null);
     fetchAvailability();
   }, [selectedPitchId, selectedDate, clearSelection, fetchAvailability]);
 
   const handleCheckoutSubmit = async ({
     customerName,
     customerPhone,
-    paymentMethod,
     notes,
     rewardCode,
   }) => {
     if (!selectedPitch || !pricing) return;
     setIsSubmitting(true);
     try {
-      const lockPayload = {
+      // Free loyalty reward booking confirms directly without cash deposit
+      if (rewardCode) {
+        const lockPayload = {
+          pitchId: selectedPitch.id,
+          date: selectedDate,
+          startTime: pricing.startTime,
+          durationHours: pricing.durationHours,
+          customerName,
+          customerPhone,
+          rewardCode,
+        };
+        if (notes) lockPayload.notes = notes;
+
+        const lockRes = await api.post('/bookings/lock', lockPayload);
+        const lockedBooking = lockRes.data?.data?.booking;
+        const series = lockRes.data?.data?.series || null;
+        const bookingsList = lockRes.data?.data?.bookings || (lockedBooking ? [lockedBooking] : []);
+
+        setReceipt({
+          booking: lockedBooking,
+          bookings: bookingsList,
+          series,
+          payment: null,
+        });
+        clearSelection();
+        setSelectedRewardCode('');
+        setRepeatWeeks(1);
+        setRecurringPreview(null);
+        loadMyLoyalty();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        onNotify?.({
+          type: 'success',
+          message: 'مبروك! تم تأكيد حجزك المجاني بنجاح!',
+        });
+        return;
+      }
+
+      // Paid booking -> atomically lock slots for 10 minutes (DRAFT_LOCKED) and go to Cash Payment Page
+      const draftPayload = {
         pitchId: selectedPitch.id,
         date: selectedDate,
         startTime: pricing.startTime,
         durationHours: pricing.durationHours,
-        customerName,
-        customerPhone,
       };
-      if (notes) lockPayload.notes = notes;
-      if (rewardCode) lockPayload.rewardCode = rewardCode;
+      if (customerName) draftPayload.customerName = customerName;
+      if (customerPhone) draftPayload.customerPhone = customerPhone;
+      if (repeatWeeks > 1) {
+        draftPayload.repeatWeeks = repeatWeeks;
+        draftPayload.skipConflicts = true;
+      }
+      if (notes) draftPayload.notes = notes;
 
-      const lockRes = await api.post('/bookings/lock', lockPayload);
-      const lockedBooking = lockRes.data?.data?.booking;
+      const draftRes = await api.post('/bookings/draft-lock', draftPayload);
+      const data = draftRes.data?.data;
+      const targetCode = data?.series?.seriesCode || data?.booking?.bookingCode;
 
-      let initiatedPayment = null;
-      if (lockedBooking.status === 'PENDING_PAYMENT') {
+      if (targetCode && data?.draftToken) {
         try {
-          const payRes = await api.post('/payments/initiate', {
-            bookingCode: lockedBooking.bookingCode,
-            customerPhone,
-            paymentMethod,
-          });
-          initiatedPayment = payRes.data?.data?.payment || null;
+          sessionStorage.setItem(`twins_draft_${targetCode.toUpperCase()}`, data.draftToken);
         } catch {
-          // Lock succeeded; payment intent can be retried if needed
+          // Ignore storage unavailability
         }
       }
 
-      setReceipt({ booking: lockedBooking, payment: initiatedPayment });
       clearSelection();
-      setSelectedRewardCode('');
-      loadMyLoyalty();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      onNotify?.({
-        type: 'success',
-        message: lockedBooking.isFreeRewardBooking
-          ? 'مبروك! تم تأكيد حجزك المجاني بنجاح!'
-          : 'تم تثبيت الميعاد بنجاح! احتفظ بكود الحجز لإتمام العربون.',
+      setRepeatWeeks(1);
+      setRecurringPreview(null);
+      navigate(`/pay/${encodeURIComponent(targetCode)}`, {
+        state: { draftData: data },
       });
     } catch (err) {
       const status = err.response?.status;
       if (status === 409) {
         onNotify?.({
           type: 'warning',
-          message: 'تم حجز هذه الساعة للتو بواسطة لاعب آخر. تم تحديث الجدول المتاح.',
+          message:
+            err.response?.data?.message ||
+            'تم حجز أو تثبيت هذه الساعة للتو بواسطة لاعب آخر. تم تحديث الجدول المتاح.',
         });
-        clearSelection();
+        if (repeatWeeks > 1) {
+          fetchRecurringPreview();
+        } else {
+          clearSelection();
+        }
         fetchAvailability();
       } else if (status === 429) {
         onNotify?.({
           type: 'warning',
           message:
-            'لديك بالفعل الحد الأقصى من الحجوزات المعلّقة. يرجى إتمام أحدها أو إلغاؤه أولاً.',
+            'لديك بالفعل الحد الأقصى من الحجوزات المعلّقة. يرجى إتمام الدفع أو إلغاء أحدها أولاً.',
         });
       } else {
         onNotify?.({
           type: 'error',
-          message: err.response?.data?.message || 'تعذر تثبيت الحجز. يرجى المحاولة مرة أخرى.',
+          message: err.response?.data?.message || 'تعذر تأمين الميعاد. يرجى المحاولة مرة أخرى.',
         });
       }
     } finally {
@@ -228,6 +320,8 @@ export function BookingPage({ onNotify }) {
     return (
       <BookingReceipt
         booking={receipt.booking}
+        bookings={receipt.bookings}
+        series={receipt.series}
         payment={receipt.payment}
         onNewBooking={() => {
           setReceipt(null);
@@ -273,7 +367,7 @@ export function BookingPage({ onNotify }) {
                   <div className="text-[11px] text-ink-muted">
                     {availableRewards.length > 0
                       ? `لديك ${availableRewards.length} قسيمة حجز مجاني جاهزة للاستخدام الآن!`
-                      : `ستكسب +${loyalty.pointsPerBooking} نقطة فور تأكيد حجزك القادم`}
+                      : `ستكسب +${loyalty.pointsPerBooking} نقطة على كل ساعة لعب تؤكدها من حسابك`}
                   </div>
                 </div>
               </div>
@@ -292,22 +386,19 @@ export function BookingPage({ onNotify }) {
               </div>
             </div>
           ) : (
-            <div className="bg-brand-50/75 border border-brand-600/20 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-bold text-brand-900 flex items-center gap-2">
+            <div className="bg-amber-50/90 border border-amber-300 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+              <span className="font-bold text-amber-950 flex items-center gap-2">
                 <Award className="w-4 h-4 text-accent-600 shrink-0" aria-hidden="true" />
                 <span>
-                  سجّل دخولك لتكسب{' '}
-                  <strong>+{platformSettings.pointsPerBooking} نقطة</strong> على كل حجز مؤكد
-                  وتصل لحجز مجاني عند{' '}
-                  {new Intl.NumberFormat('en-US').format(platformSettings.freeBookingThreshold)}{' '}
-                  نقطة!
+                  <strong>تنبيه: الحجز بدون تسجيل دخول لا يحتسب لك نقاط ولاء.</strong> سجّل دخولك أو أنشئ حساباً مجاناً على الموقع لتكسب{' '}
+                  <strong>+{platformSettings.pointsPerBooking} نقطة لكل ساعة لعب</strong> وتصل لحجز مجاني!
                 </span>
               </span>
               <Link
                 to="/login"
-                className="font-extrabold text-brand-700 hover:underline whitespace-nowrap"
+                className="font-extrabold text-brand-800 bg-white border border-amber-300 px-3 py-1.5 rounded-xl hover:bg-brand-50 transition-colors whitespace-nowrap"
               >
-                تسجيل / إنشاء حساب ←
+                تسجيل الدخول / حساب جديد ←
               </Link>
             </div>
           )}
@@ -364,10 +455,19 @@ export function BookingPage({ onNotify }) {
               availableRewards={availableRewards}
               selectedRewardCode={selectedRewardCode}
               onSelectRewardCode={setSelectedRewardCode}
+              repeatWeeks={repeatWeeks}
+              onChangeRepeatWeeks={setRepeatWeeks}
+              recurringPreview={recurringPreview}
+              isLoadingPreview={isLoadingPreview}
+              previewError={previewError}
               user={user}
               isSubmitting={isSubmitting}
               onSubmit={handleCheckoutSubmit}
-              onClearSelection={clearSelection}
+              onClearSelection={() => {
+                clearSelection();
+                setRepeatWeeks(1);
+                setRecurringPreview(null);
+              }}
             />
           </div>
         </div>

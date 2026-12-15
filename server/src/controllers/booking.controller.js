@@ -1,14 +1,21 @@
 import { matchedData } from 'express-validator';
 import { config } from '../config/env.js';
 import { Booking } from '../models/Booking.js';
+import { LoyaltyReward } from '../models/LoyaltyReward.js';
 import { Pitch } from '../models/Pitch.js';
+import { getPlatformSettings } from '../models/PlatformSettings.js';
+import { User } from '../models/User.js';
 import {
   adminCollectRemainingBalance,
+  adminRescheduleBooking,
   adminUpdateBookingStatus,
   cancelCustomerPendingBooking,
   cancelCustomerSeriesBookings,
   createBookingWithSlotLock,
+  expireCashDraftLock,
+  getCashDraftDetails,
   releaseExpiredLocks,
+  submitCashPaymentProof,
 } from '../services/booking.service.js';
 import { AppError } from '../utils/AppError.js';
 import { catchAsync } from '../utils/catchAsync.js';
@@ -22,6 +29,120 @@ import {
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+
+function formatMemberSummary(memberDoc, threshold, rewards = undefined) {
+  const obj = typeof memberDoc.toJSON === 'function' ? memberDoc.toJSON() : { ...memberDoc };
+  const safeThreshold = Number(threshold || 5000);
+  const balance = Number(obj.pointsBalance || 0);
+  return {
+    ...obj,
+    id: obj.id || memberDoc._id?.toString(),
+    freeBookingThreshold: safeThreshold,
+    progressPercent: Math.min(100, Math.round((balance / safeThreshold) * 100)),
+    ...(rewards !== undefined ? { rewards } : {}),
+  };
+}
+
+function sanitizePublicBooking(bookingDoc) {
+  if (!bookingDoc) return null;
+  const obj = typeof bookingDoc.toJSON === 'function' ? bookingDoc.toJSON() : { ...bookingDoc };
+  delete obj.customerPhone;
+  delete obj.customerName;
+  delete obj.notes;
+  delete obj.createdBy;
+  delete obj.paymentProof;
+  delete obj.draftTokenHash;
+  return obj;
+}
+
+export const createDraftLock = catchAsync(async (req, res) => {
+  const data = matchedData(req, { locations: ['body'], includeOptionals: false });
+
+  const result = await createBookingWithSlotLock({
+    pitchId: data.pitchId,
+    date: data.date,
+    startTime: data.startTime,
+    durationHours: data.durationHours,
+    repeatWeeks: data.repeatWeeks,
+    skipConflicts: data.skipConflicts,
+    paymentMethod: 'WALLET',
+    customerName: data.customerName || req.user?.name,
+    customerPhone: data.customerPhone || req.user?.phone,
+    notes: data.notes,
+    userId: req.user?.id,
+    clientIp: req.ip,
+    mode: 'DRAFT_LOCK',
+    source: 'ONLINE',
+  });
+
+  res.status(201).json({
+    status: 'success',
+    data: {
+      booking: result.booking,
+      bookings: result.bookings,
+      series: result.series,
+      draftToken: result.draftToken,
+      lockExpiresAt: result.lockExpiresAt,
+      cashWalletNumber: result.cashWalletNumber,
+    },
+  });
+});
+
+export const getDraftLock = catchAsync(async (req, res) => {
+  const { code } = matchedData(req, { locations: ['params'] });
+  const draftToken = req.get('x-draft-token') || undefined;
+
+  const data = await getCashDraftDetails({
+    code,
+    draftToken,
+    userId: req.user?.id,
+  });
+
+  res.status(200).json({
+    status: 'success',
+    data,
+  });
+});
+
+export const expireDraftLock = catchAsync(async (req, res) => {
+  const { code } = matchedData(req, { locations: ['params'] });
+  const draftToken = req.get('x-draft-token') || undefined;
+
+  const data = await expireCashDraftLock({
+    code,
+    draftToken,
+    userId: req.user?.id,
+  });
+
+  res.status(200).json({
+    status: 'success',
+    data,
+  });
+});
+
+export const submitCashProof = catchAsync(async (req, res) => {
+  const { code } = matchedData(req, { locations: ['params'] });
+  const data = matchedData(req, { locations: ['body'], includeOptionals: false });
+  const draftToken = data.draftToken || req.get('x-draft-token') || undefined;
+
+  const result = await submitCashPaymentProof({
+    code,
+    draftToken,
+    userId: req.user?.id,
+    customerName: data.customerName,
+    customerPhone: data.customerPhone,
+    senderPhone: data.senderPhone,
+    transferReference: data.transferReference,
+    fileName: data.fileName,
+    notes: data.notes,
+    receiptImage: data.receiptImage,
+  });
+
+  res.status(200).json({
+    status: 'success',
+    data: result,
+  });
+});
 
 export const lockBooking = catchAsync(async (req, res, next) => {
   const data = matchedData(req, { locations: ['body'], includeOptionals: false });
@@ -42,6 +163,7 @@ export const lockBooking = catchAsync(async (req, res, next) => {
     durationHours: data.durationHours,
     repeatWeeks: data.repeatWeeks,
     skipConflicts: data.skipConflicts,
+    paymentMethod: data.paymentMethod,
     customerName,
     customerPhone,
     notes: data.notes,
@@ -61,15 +183,68 @@ export const lockBooking = catchAsync(async (req, res, next) => {
 });
 
 export const lookupBooking = catchAsync(async (req, res, next) => {
-  const { bookingCode, customerPhone } = matchedData(req, { locations: ['body'] });
+  const { bookingCode, customerPhone } = matchedData(req, {
+    locations: ['body'],
+    includeOptionals: false,
+  });
   await releaseExpiredLocks();
 
   const normalizedCode = bookingCode.toUpperCase();
+  if (normalizedCode.startsWith('TCU-')) {
+    const memberFilter = { memberCode: normalizedCode };
+    if (customerPhone) memberFilter.phone = customerPhone;
+
+    const member = await User.findOne(memberFilter).select(
+      'name phone memberCode pointsBalance lifetimePointsEarned freeBookingsEarned'
+    );
+
+    if (!member) {
+      return next(new AppError('Member code not found', 404));
+    }
+
+    const [memberBookings, rewards, settings] = await Promise.all([
+      Booking.find({
+        $or: [{ user: member._id }, { customerPhone: member.phone }],
+      })
+        .populate('pitch', 'name slug type surface currency')
+        .sort({ startTime: -1 })
+        .limit(30),
+      LoyaltyReward.find({ user: member._id })
+        .select('rewardCode status achievedAt claimedAt')
+        .sort({ status: -1, achievedAt: -1 })
+        .limit(20),
+      getPlatformSettings(),
+    ]);
+
+    const safeBookings = memberBookings.map(sanitizePublicBooking);
+    const safeMember = formatMemberSummary(
+      {
+        id: member.id,
+        name: member.name,
+        memberCode: member.memberCode,
+        pointsBalance: member.pointsBalance,
+        lifetimePointsEarned: member.lifetimePointsEarned,
+        freeBookingsEarned: member.freeBookingsEarned,
+      },
+      settings?.freeBookingThreshold,
+      rewards
+    );
+
+    return res.status(200).json({
+      status: 'success',
+      data: {
+        member: safeMember,
+        booking: safeBookings[0] || null,
+        seriesBookings: safeBookings,
+      },
+    });
+  }
+
   if (normalizedCode.startsWith('SER-')) {
-    const seriesBookings = await Booking.find({
-      seriesCode: normalizedCode,
-      customerPhone,
-    })
+    const seriesFilter = { seriesCode: normalizedCode };
+    if (customerPhone) seriesFilter.customerPhone = customerPhone;
+
+    const seriesBookings = await Booking.find(seriesFilter)
       .populate('pitch', 'name slug type surface currency')
       .sort({ seriesWeekIndex: 1, startTime: 1 });
 
@@ -77,19 +252,23 @@ export const lookupBooking = catchAsync(async (req, res, next) => {
       return next(new AppError('Booking series not found', 404));
     }
 
+    const safeSeriesBookings = seriesBookings.map(sanitizePublicBooking);
     return res.status(200).json({
       status: 'success',
       data: {
-        booking: seriesBookings[0],
-        seriesBookings,
+        booking: safeSeriesBookings[0],
+        seriesBookings: safeSeriesBookings,
       },
     });
   }
 
-  const booking = await Booking.findOne({
-    bookingCode: normalizedCode,
-    customerPhone,
-  }).populate('pitch', 'name slug type surface currency');
+  const bookingFilter = { bookingCode: normalizedCode };
+  if (customerPhone) bookingFilter.customerPhone = customerPhone;
+
+  const booking = await Booking.findOne(bookingFilter).populate(
+    'pitch',
+    'name slug type surface currency'
+  );
 
   if (!booking) {
     return next(new AppError('Booking not found', 404));
@@ -97,19 +276,22 @@ export const lookupBooking = catchAsync(async (req, res, next) => {
 
   let seriesBookings;
   if (booking.seriesCode) {
-    seriesBookings = await Booking.find({
-      seriesCode: booking.seriesCode,
-      customerPhone,
-    })
+    const seriesQuery = { seriesCode: booking.seriesCode };
+    if (customerPhone) seriesQuery.customerPhone = customerPhone;
+
+    seriesBookings = await Booking.find(seriesQuery)
       .populate('pitch', 'name slug type surface currency')
       .sort({ seriesWeekIndex: 1, startTime: 1 });
   }
 
+  const safeBooking = sanitizePublicBooking(booking);
+  const safeSeries = seriesBookings ? seriesBookings.map(sanitizePublicBooking) : undefined;
+
   res.status(200).json({
     status: 'success',
     data: {
-      booking,
-      ...(seriesBookings ? { seriesBookings } : {}),
+      booking: safeBooking,
+      ...(safeSeries ? { seriesBookings: safeSeries } : {}),
     },
   });
 });
@@ -120,11 +302,49 @@ export const getMyBookings = catchAsync(async (req, res) => {
   const bookings = await Booking.find({ user: req.user.id })
     .populate('pitch', 'name slug type surface currency')
     .sort({ startTime: -1 })
-    .limit(50);
+    .limit(100);
 
   res.status(200).json({
     status: 'success',
     data: { bookings },
+  });
+});
+
+export const claimBookingToProfile = catchAsync(async (req, res, next) => {
+  const { bookingCode } = matchedData(req, { locations: ['body'] });
+  const normalizedCode = bookingCode.toUpperCase();
+  const userPhone = req.user.phone;
+
+  const filter = normalizedCode.startsWith('SER-')
+    ? { seriesCode: normalizedCode, customerPhone: userPhone }
+    : { bookingCode: normalizedCode, customerPhone: userPhone };
+
+  const matching = await Booking.find(filter)
+    .populate('pitch', 'name slug type surface currency')
+    .sort({ startTime: 1 });
+
+  if (matching.length === 0) {
+    return next(
+      new AppError('No booking matching this code and your account phone was found', 404)
+    );
+  }
+
+  const ownedByOther = matching.some((b) => b.user && b.user.toString() !== req.user.id);
+  if (ownedByOther) {
+    return next(new AppError('This booking is already linked to another account', 409));
+  }
+
+  const unlinkedIds = matching.filter((b) => !b.user).map((b) => b._id);
+  if (unlinkedIds.length > 0) {
+    await Booking.updateMany({ _id: { $in: unlinkedIds } }, { $set: { user: req.user.id } });
+  }
+
+  res.status(200).json({
+    status: 'success',
+    data: {
+      linkedCount: unlinkedIds.length,
+      bookings: matching,
+    },
   });
 });
 
@@ -167,7 +387,9 @@ export const getAdminSchedule = catchAsync(async (req, res) => {
   const pitches = await Pitch.find({ isActive: true }).sort({ sortOrder: 1, name: 1 });
   const bookings = await Booking.find({
     date: dateStr,
-    status: { $in: ['PENDING_PAYMENT', 'CONFIRMED', 'COMPLETED'] },
+    status: {
+      $in: ['DRAFT_LOCKED', 'PENDING_ADMIN_REVIEW', 'PENDING_PAYMENT', 'CONFIRMED', 'COMPLETED'],
+    },
   })
     .populate('pitch', 'name slug type')
     .sort({ startTime: 1 });
@@ -194,7 +416,10 @@ export const getAdminSchedule = catchAsync(async (req, res) => {
 
       let status = 'AVAILABLE';
       if (matched) {
-        status = matched.status === 'PENDING_PAYMENT' ? 'PENDING_PAYMENT' : 'BOOKED';
+        status =
+          matched.status === 'CONFIRMED' || matched.status === 'COMPLETED'
+            ? 'BOOKED'
+            : matched.status;
       } else if (slot.startTime.getTime() <= nowMs) {
         status = 'PAST';
       }
@@ -254,38 +479,114 @@ export const listAdminBookings = catchAsync(async (req, res) => {
   if (q.status) filter.status = q.status;
   if (q.source) filter.source = q.source;
 
+  let matchedMember = null;
   if (q.search) {
-    const safeRegex = new RegExp(escapeRegex(q.search), 'i');
-    filter.$or = [
-      { bookingCode: safeRegex },
-      { customerName: safeRegex },
-      { customerPhone: safeRegex },
-    ];
+    const trimmedSearch = q.search.trim();
+    if (/^TCU-[A-Z0-9]{6}$/i.test(trimmedSearch)) {
+      const normalizedCode = trimmedSearch.toUpperCase();
+      const memberDoc = await User.findOne({ memberCode: normalizedCode }).select(
+        'name phone email role memberCode pointsBalance lifetimePointsEarned freeBookingsEarned createdAt'
+      );
+      if (memberDoc) {
+        const [rewards, settings] = await Promise.all([
+          LoyaltyReward.find({ user: memberDoc._id })
+            .select('rewardCode status achievedAt claimedAt')
+            .sort({ status: -1, achievedAt: -1 })
+            .limit(20),
+          getPlatformSettings(),
+        ]);
+        matchedMember = formatMemberSummary(
+          memberDoc,
+          settings?.freeBookingThreshold,
+          rewards
+        );
+        filter.$or = [{ user: memberDoc._id }, { customerPhone: memberDoc.phone }];
+      } else {
+        filter._id = null;
+      }
+    } else {
+      const safeRegex = new RegExp(escapeRegex(trimmedSearch), 'i');
+      filter.$or = [
+        { bookingCode: safeRegex },
+        { seriesCode: safeRegex },
+        { customerName: safeRegex },
+        { customerPhone: safeRegex },
+      ];
+    }
+  }
+
+  let sortObj = { startTime: -1 };
+  if (q.sort === 'date_asc') {
+    sortObj = { date: 1, startTime: 1 };
+  } else if (q.sort === 'date_desc') {
+    sortObj = { date: -1, startTime: 1 };
+  } else if (q.sort === 'latest') {
+    sortObj = { createdAt: -1 };
   }
 
   const page = q.page || 1;
   const limit = q.limit || 25;
   const skip = (page - 1) * limit;
 
-  const [bookings, total] = await Promise.all([
+  const [bookings, total, pendingCount, reviewCount] = await Promise.all([
     Booking.find(filter)
       .populate('pitch', 'name slug type surface currency')
-      .sort({ startTime: -1 })
+      .sort(sortObj)
       .skip(skip)
       .limit(limit),
     Booking.countDocuments(filter),
+    Booking.countDocuments({ status: { $in: ['PENDING_ADMIN_REVIEW', 'PENDING_PAYMENT'] } }),
+    Booking.countDocuments({ status: 'PENDING_ADMIN_REVIEW' }),
   ]);
 
   res.status(200).json({
     status: 'success',
     data: {
       bookings,
+      pendingCount,
+      reviewCount,
+      ...(matchedMember ? { member: matchedMember } : {}),
       pagination: {
         page,
         limit,
         total,
         totalPages: Math.ceil(total / limit),
       },
+    },
+  });
+});
+
+export const getAdminMemberByCode = catchAsync(async (req, res, next) => {
+  const { memberCode } = matchedData(req, { locations: ['params'] });
+  await releaseExpiredLocks();
+
+  const member = await User.findOne({ memberCode: memberCode.toUpperCase() }).select(
+    'name phone email role memberCode isVerified pointsBalance lifetimePointsEarned freeBookingsEarned createdAt'
+  );
+  if (!member) {
+    return next(new AppError('Member with this code was not found', 404));
+  }
+
+  const [bookings, rewards, settings] = await Promise.all([
+    Booking.find({
+      $or: [{ user: member._id }, { customerPhone: member.phone }],
+    })
+      .populate('pitch', 'name slug type surface currency')
+      .sort({ startTime: -1 })
+      .limit(100),
+    LoyaltyReward.find({ user: member._id })
+      .select('rewardCode status achievedAt claimedAt')
+      .sort({ status: -1, achievedAt: -1 })
+      .limit(30),
+    getPlatformSettings(),
+  ]);
+
+  res.status(200).json({
+    status: 'success',
+    data: {
+      member: formatMemberSummary(member, settings?.freeBookingThreshold, rewards),
+      bookings,
+      rewards,
     },
   });
 });
@@ -305,8 +606,30 @@ export const getAdminBookingById = catchAsync(async (req, res, next) => {
   });
 });
 
-export const createAdminManualBooking = catchAsync(async (req, res) => {
+export const createAdminManualBooking = catchAsync(async (req, res, next) => {
   const data = matchedData(req, { locations: ['body'], includeOptionals: false });
+
+  let resolvedCustomerName = data.customerName;
+  let resolvedCustomerPhone = data.customerPhone;
+  let resolvedUserId;
+
+  if (data.memberCode) {
+    const member = await User.findOne({ memberCode: data.memberCode.toUpperCase() }).select(
+      'name phone memberCode'
+    );
+    if (!member) {
+      return next(new AppError('Member with this code was not found', 404));
+    }
+    resolvedCustomerName = member.name;
+    resolvedCustomerPhone = member.phone;
+    resolvedUserId = member._id;
+  }
+
+  if (!resolvedCustomerName || !resolvedCustomerPhone) {
+    return next(
+      new AppError('customerName and customerPhone or a valid memberCode are required', 400)
+    );
+  }
 
   const result = await createBookingWithSlotLock({
     pitchId: data.pitchId,
@@ -316,8 +639,9 @@ export const createAdminManualBooking = catchAsync(async (req, res) => {
     repeatWeeks: data.repeatWeeks,
     skipConflicts: data.skipConflicts,
     fullPrepayment: data.fullPrepayment,
-    customerName: data.customerName,
-    customerPhone: data.customerPhone,
+    customerName: resolvedCustomerName,
+    customerPhone: resolvedCustomerPhone,
+    userId: resolvedUserId,
     notes: data.notes,
     createdById: req.user.id,
     mode: 'ADMIN_MANUAL',
@@ -347,6 +671,7 @@ export const updateAdminBookingStatus = catchAsync(async (req, res) => {
     cancelReason: bodyData.cancelReason,
     notes: bodyData.notes,
     scope: bodyData.scope || 'SINGLE',
+    refundCollected: Boolean(bodyData.refundCollected),
     actorId: req.user.id,
   });
 
@@ -360,6 +685,26 @@ export const updateAdminBookingStatus = catchAsync(async (req, res) => {
             updatedCount: result.updatedCount,
           }
         : { booking: result.booking },
+  });
+});
+
+export const rescheduleAdminBooking = catchAsync(async (req, res) => {
+  const { id } = matchedData(req, { locations: ['params'] });
+  const bodyData = matchedData(req, { locations: ['body'], includeOptionals: false });
+
+  const booking = await adminRescheduleBooking({
+    bookingId: id,
+    pitchId: bodyData.pitchId,
+    date: bodyData.date,
+    startTime: bodyData.startTime,
+    durationHours: bodyData.durationHours,
+    notes: bodyData.notes,
+    actorId: req.user.id,
+  });
+
+  res.status(200).json({
+    status: 'success',
+    data: { booking },
   });
 });
 

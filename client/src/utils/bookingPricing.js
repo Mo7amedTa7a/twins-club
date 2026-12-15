@@ -101,7 +101,7 @@ export function calculateSelectionPricing(
   pitch,
   selectedSlots,
   platformSettings = null,
-  { isFreeReward = false } = {}
+  { isFreeReward = false, fullPrepayment = false } = {}
 ) {
   if (!pitch || !Array.isArray(selectedSlots) || selectedSlots.length === 0) {
     return null;
@@ -140,7 +140,9 @@ export function calculateSelectionPricing(
       : roundMoney(feeValue);
 
   let pitchDeposit;
-  if (pitch.depositType === 'FIXED') {
+  if (fullPrepayment) {
+    pitchDeposit = pitchSubtotal;
+  } else if (pitch.depositType === 'FIXED') {
     pitchDeposit = roundMoney(Math.min(pitch.depositValue, pitchSubtotal));
   } else {
     pitchDeposit = roundMoney((pitchSubtotal * pitch.depositValue) / 100);
@@ -152,11 +154,13 @@ export function calculateSelectionPricing(
 
   if (feeMode === 'DEDUCTED_FROM_CLUB') {
     totalAmount = pitchSubtotal;
-    depositRequired = pitchDeposit;
+    depositRequired = fullPrepayment ? totalAmount : pitchDeposit;
     remainingOnSite = roundMoney(Math.max(0, totalAmount - depositRequired));
   } else {
     totalAmount = roundMoney(pitchSubtotal + platformFee);
-    depositRequired = roundMoney(Math.min(totalAmount, pitchDeposit + platformFee));
+    depositRequired = fullPrepayment
+      ? totalAmount
+      : roundMoney(Math.min(totalAmount, pitchDeposit + platformFee));
     remainingOnSite = roundMoney(Math.max(0, totalAmount - depositRequired));
   }
 
@@ -179,12 +183,15 @@ export function calculateSelectionPricing(
 }
 
 export const BOOKING_STATUS_AR = {
+  DRAFT_LOCKED: 'قيد الدفع (10 دقائق)',
+  PENDING_ADMIN_REVIEW: 'قيد مراجعة الإيصال',
   PENDING_PAYMENT: 'بانتظار العربون',
   CONFIRMED: 'مؤكد',
   COMPLETED: 'مكتمل',
   CANCELLED: 'ملغي',
   NO_SHOW: 'لم يحضر',
   EXPIRED: 'منتهي الصلاحية',
+  REJECTED: 'مرفوض',
 };
 
 export const BOOKING_SOURCE_AR = {

@@ -8,6 +8,7 @@ const FALLBACK_SETTINGS = {
   pointsPerBooking: 50,
   freeBookingThreshold: 5000,
   loyaltyEnabled: true,
+  cashWalletNumber: '01067325586',
   currency: 'EGP',
 };
 

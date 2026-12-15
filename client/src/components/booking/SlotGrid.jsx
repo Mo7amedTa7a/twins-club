@@ -86,7 +86,7 @@ export function SlotGrid({
             )}
           </h2>
           <p className="text-xs text-ink-muted mt-1">
-            اضغط على ساعة واحدة أو اختر ساعات متتالية (حتى {maxBookingHours} ساعات).
+            اضغط على ساعة واحدة أو ساعتين متتاليتين (حتى {maxBookingHours} ساعات)، ثم حدّد الحجز لهذا الأسبوع فقط أو تكراره أسبوعياً.
           </p>
         </div>
 
@@ -230,7 +230,10 @@ export function SlotGrid({
           {visibleSlots.map((slot) => {
             const isSelected = selectedHours.includes(slot.startHour);
             const isAvailable = slot.status === 'AVAILABLE';
-            const isPending = slot.status === 'PENDING_PAYMENT';
+            const isDraftLocked = slot.status === 'DRAFT_LOCKED';
+            const isUnderReview = slot.status === 'PENDING_ADMIN_REVIEW';
+            const isPending =
+              slot.status === 'PENDING_PAYMENT' || isDraftLocked || isUnderReview;
             const isBooked = slot.status === 'BOOKED';
             const isPast = slot.status === 'PAST';
 
@@ -301,7 +304,7 @@ export function SlotGrid({
                   {isPending && (
                     <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-200/80 text-amber-950 shrink-0">
                       <Lock className="w-2.5 h-2.5" aria-hidden="true" />
-                      معلّق
+                      {isUnderReview ? 'قيد المراجعة' : isDraftLocked ? 'قيد الدفع' : 'معلّق'}
                     </span>
                   )}
 

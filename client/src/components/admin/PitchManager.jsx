@@ -168,7 +168,7 @@ export function PitchManager({ pitches, onUpdated, onNotify }) {
                 <div className="col-span-2">
                   مواعيد العمل:{' '}
                   <strong className="text-ink">
-                    {hourLabelFromTimeline(pitch.openHour)} — {hourLabelFromTimeline(pitch.closeHour)}
+                    {hourLabelFromTimeline(pitch.openHour)} - {hourLabelFromTimeline(pitch.closeHour)}
                   </strong>{' '}
                   (الذروة من{' '}
                   <strong className="text-ink">

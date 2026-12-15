@@ -1,6 +1,9 @@
+import crypto from 'node:crypto';
+import https from 'node:https';
 import { config } from '../config/env.js';
 
 let customTransport = null;
+let customBotMethodTransport = null;
 
 /**
  * Escapes HTML special characters for Telegram parse_mode: "HTML" safety.
@@ -19,44 +22,255 @@ export function setTelegramTransport(transportFn) {
   customTransport = typeof transportFn === 'function' ? transportFn : null;
 }
 
-async function defaultHttpTransport({ chatId, html }) {
+export function setTelegramBotMethodTransport(transportFn) {
+  customBotMethodTransport = typeof transportFn === 'function' ? transportFn : null;
+}
+
+export function buildAdminFilterInlineKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: '⏳ تحتاج مراجعة', callback_data: 'filter:review' },
+        { text: '✅ الحجوزات المؤكدة', callback_data: 'filter:confirmed' },
+      ],
+      [{ text: '📅 جدول اليوم', callback_data: 'filter:today' }],
+    ],
+  };
+}
+
+export function buildAdminReplyKeyboard() {
+  return {
+    keyboard: [
+      [{ text: '⏳ المواعيد المحتاجة مراجعة' }, { text: '✅ الحجوزات المؤكدة' }],
+      [{ text: '📅 جدول اليوم' }],
+    ],
+    resize_keyboard: true,
+    is_persistent: true,
+  };
+}
+
+export async function callTelegramBotMethod(method, payload = {}, timeoutMs = 15000) {
+  if (customBotMethodTransport) {
+    return customBotMethodTransport({ method, payload });
+  }
+  if (config.isTest) {
+    return { ok: true, skipped: true, result: [] };
+  }
+
+  const bodyBuffer = Buffer.from(JSON.stringify(payload), 'utf8');
+  return postTelegramHttps(method, {
+    headers: { 'Content-Type': 'application/json' },
+    bodyBuffer,
+    timeoutMs,
+  });
+}
+
+function postTelegramHttps(method, { headers, bodyBuffer, timeoutMs = 12000 }) {
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      {
+        hostname: 'api.telegram.org',
+        port: 443,
+        path: `/bot${config.telegram.botToken}/${method}`,
+        method: 'POST',
+        family: 4, // Force IPv4 to avoid Windows IPv6 ETIMEDOUT stalls
+        headers: {
+          ...headers,
+          'Content-Length': bodyBuffer.length,
+        },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const rawText = Buffer.concat(chunks).toString('utf8');
+          if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+            let desc = `Telegram API responded with HTTP ${res.statusCode || 'ERR'}`;
+            try {
+              const errJson = JSON.parse(rawText);
+              if (errJson?.description) desc = `${desc}: ${errJson.description}`;
+            } catch {
+              // Ignore non-JSON body
+            }
+            reject(new Error(desc));
+            return;
+          }
+
+          try {
+            const data = JSON.parse(rawText);
+            if (!data?.ok) {
+              reject(new Error(data?.description || 'Telegram API rejected message'));
+              return;
+            }
+            resolve(data);
+          } catch {
+            reject(new Error('Invalid JSON response from Telegram API'));
+          }
+        });
+      }
+    );
+
+    req.on('timeout', () => {
+      req.destroy(new Error(`Telegram API request timed out after ${timeoutMs}ms`));
+    });
+    req.on('error', (err) => {
+      reject(new Error(err?.message || 'Telegram network request failed'));
+    });
+
+    req.write(bodyBuffer);
+    req.end();
+  });
+}
+
+function parseReceiptDataUrl(imageDataUrl) {
+  if (typeof imageDataUrl !== 'string') return null;
+  const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(imageDataUrl);
+  if (!match) return null;
+  const mimeType = match[1];
+  const ext = mimeType.split('/')[1] || 'jpg';
+  return {
+    mimeType,
+    ext,
+    buffer: Buffer.from(match[2], 'base64'),
+  };
+}
+
+function buildTelegramPhotoMultipart({
+  chatId,
+  caption,
+  parseMode,
+  mimeType,
+  ext,
+  imageBuffer,
+  replyMarkup,
+}) {
+  const boundary = `----TwinsClubBoundary${crypto.randomBytes(12).toString('hex')}`;
+  const parts = [];
+
+  const addTextField = (name, val) => {
+    parts.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${val}\r\n`,
+        'utf8'
+      )
+    );
+  };
+
+  addTextField('chat_id', String(chatId));
+  addTextField('parse_mode', parseMode || 'HTML');
+  addTextField('caption', caption);
+  if (replyMarkup) {
+    addTextField('reply_markup', JSON.stringify(replyMarkup));
+  }
+
+  parts.push(
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="photo"; filename="receipt.${ext}"\r\nContent-Type: ${mimeType}\r\n\r\n`,
+      'utf8'
+    )
+  );
+  parts.push(imageBuffer);
+  parts.push(Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8'));
+
+  return {
+    contentType: `multipart/form-data; boundary=${boundary}`,
+    bodyBuffer: Buffer.concat(parts),
+  };
+}
+
+async function sendTextMessage(chatId, html, replyMarkup = null) {
+  const payload = {
+    chat_id: chatId,
+    text: html,
+    parse_mode: 'HTML',
+    disable_web_page_preview: true,
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+  };
+
+  const bodyBuffer = Buffer.from(JSON.stringify(payload), 'utf8');
+
+  const data = await postTelegramHttps('sendMessage', {
+    headers: { 'Content-Type': 'application/json' },
+    bodyBuffer,
+  });
+
+  return { ok: true, chatId, messageId: data.result?.message_id };
+}
+
+async function defaultHttpTransport({ chatId, html, imageDataUrl, replyMarkup }) {
   // Never make live outbound calls to Telegram during automated tests
   if (config.isTest) {
     return { ok: true, skipped: true, chatId };
   }
 
-  const endpoint = `https://api.telegram.org/bot${config.telegram.botToken}/sendMessage`;
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text: html,
-      parse_mode: 'HTML',
-      disable_web_page_preview: true,
-    }),
-    signal: AbortSignal.timeout(8000),
-  });
+  const parsedPhoto = parseReceiptDataUrl(imageDataUrl);
+  const plainCaptionLen = html.replace(/<[^>]+>/g, '').length;
 
-  if (!response.ok) {
-    // Do NOT include endpoint/token in error message
-    throw new Error(`Telegram API responded with HTTP ${response.status}`);
+  if (parsedPhoto && plainCaptionLen <= 980) {
+    try {
+      const { contentType, bodyBuffer } = buildTelegramPhotoMultipart({
+        chatId,
+        caption: html,
+        parseMode: 'HTML',
+        mimeType: parsedPhoto.mimeType,
+        ext: parsedPhoto.ext,
+        imageBuffer: parsedPhoto.buffer,
+        replyMarkup,
+      });
+
+      const data = await postTelegramHttps('sendPhoto', {
+        headers: { 'Content-Type': contentType },
+        bodyBuffer,
+        timeoutMs: 15000,
+      });
+
+      return { ok: true, chatId, messageId: data.result?.message_id, withPhoto: true };
+    } catch (photoErr) {
+      console.error(
+        `Telegram photo delivery fallback for chat ${chatId}: ${photoErr.message}`
+      );
+      return sendTextMessage(chatId, html, replyMarkup);
+    }
   }
 
-  const data = await response.json();
-  if (!data?.ok) {
-    throw new Error(data?.description || 'Telegram API rejected message');
+  const textRes = await sendTextMessage(chatId, html, replyMarkup);
+
+  if (parsedPhoto) {
+    // Caption exceeded Telegram 1024-char limit -> send photo cleanly as follow-up
+    const { contentType, bodyBuffer } = buildTelegramPhotoMultipart({
+      chatId,
+      caption: '📸 صورة إيصال التحويل الكاش للحجز أعلاه',
+      parseMode: 'HTML',
+      mimeType: parsedPhoto.mimeType,
+      ext: parsedPhoto.ext,
+      imageBuffer: parsedPhoto.buffer,
+      replyMarkup,
+    });
+    await postTelegramHttps('sendPhoto', {
+      headers: { 'Content-Type': contentType },
+      bodyBuffer,
+      timeoutMs: 15000,
+    }).catch(() => {});
   }
 
-  return { ok: true, chatId, messageId: data.result?.message_id };
+  return textRes;
 }
 
-export async function sendTelegramToAdmins(html) {
+export async function sendTelegramToAdmins(html, options = {}) {
   const transport = customTransport || defaultHttpTransport;
   const chatIds = config.telegram.adminChatIds;
 
   const settled = await Promise.allSettled(
-    chatIds.map((chatId) => transport({ chatId, html, parseMode: 'HTML' }))
+    chatIds.map((chatId) =>
+      transport({
+        chatId,
+        html,
+        parseMode: 'HTML',
+        ...(options.imageDataUrl ? { imageDataUrl: options.imageDataUrl } : {}),
+        ...(options.replyMarkup ? { replyMarkup: options.replyMarkup } : {}),
+      })
+    )
   );
 
   const succeeded = [];
@@ -84,6 +298,118 @@ export async function sendTelegramToAdmins(html) {
   };
 }
 
+export function formatBookingPendingHtml(booking) {
+  const pitchName = escapeHtml(booking.pitch?.name || 'Pitch');
+  const bookingCode = escapeHtml(booking.bookingCode);
+  const customerName = escapeHtml(booking.customerName);
+  const customerPhone = escapeHtml(booking.customerPhone);
+  const dateStr = escapeHtml(booking.date);
+  const startLabel = escapeHtml(booking.startTimeLabel);
+  const endLabel = escapeHtml(booking.endTimeLabel);
+  const durationHours = Number(booking.durationHours);
+  const currency = escapeHtml(booking.currency || 'EGP');
+  const paymentMethod = booking.paymentMethod ? escapeHtml(booking.paymentMethod) : 'لم تُحدد بعد';
+  const nextDayTag = booking.isNextDay ? ' (بعد منتصف الليل / Next Day)' : '';
+  const lockExpiryLabel = booking.lockExpiresAt
+    ? new Intl.DateTimeFormat('en-GB', {
+      timeZone: config.booking.timezone,
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(booking.lockExpiresAt))
+    : null;
+
+  const lines = [
+    '<b>⏳ Twins Club - حجز معلّق بانتظار التأكيد</b>',
+    '',
+    `<b>كود الحجز:</b> <code>${bookingCode}</code>`,
+  ];
+
+  if (booking.isRecurring && booking.seriesCode) {
+    lines.push(
+      `<b>سلسلة متكررة:</b> <code>${escapeHtml(booking.seriesCode)}</code> (أسبوع ${Number(
+        booking.seriesWeekIndex || 1
+      )} / ${Number(booking.seriesTotalWeeks || 1)})`
+    );
+  }
+
+  lines.push(
+    `<b>الملعب:</b> ${pitchName}`,
+    `<b>التاريخ:</b> ${dateStr}${nextDayTag}`,
+    `<b>الميعاد:</b> ${startLabel} - ${endLabel} (${durationHours} ساعة)`,
+    '',
+    `<b>العميل:</b> ${customerName}`,
+    `<b>الهاتف:</b> <code>${customerPhone}</code>`,
+    `<b>طريقة الدفع المختارة:</b> ${paymentMethod}`,
+    '',
+    `<b>الإجمالي الكلي:</b> ${booking.totalAmount} ${currency}`,
+    `<b>المطلوب تأكيده الآن:</b> <b>${booking.depositRequired} ${currency}</b>`,
+    `<b>المتبقي في النادي:</b> ${booking.remainingOnSite} ${currency}`,
+    '<b>الحالة:</b> معلّق بانتظار المراجعة وتأكيد الدفع'
+  );
+
+  if (lockExpiryLabel) {
+    lines.push(`<b>ينتهي القفل المؤقت:</b> ${escapeHtml(lockExpiryLabel)}`);
+  }
+
+  if (booking.notes) {
+    lines.push(`<b>ملاحظات:</b> ${escapeHtml(booking.notes)}`);
+  }
+
+  return lines.join('\n');
+}
+
+export function formatSeriesPendingHtml(bookings) {
+  if (!Array.isArray(bookings) || bookings.length === 0) return '';
+  const first = bookings[0];
+  const pitchName = escapeHtml(first.pitch?.name || 'Pitch');
+  const seriesCode = escapeHtml(first.seriesCode || '');
+  const customerName = escapeHtml(first.customerName);
+  const customerPhone = escapeHtml(first.customerPhone);
+  const currency = escapeHtml(first.currency || 'EGP');
+  const paymentMethod = first.paymentMethod ? escapeHtml(first.paymentMethod) : 'لم تُحدد بعد';
+  const totalRequired = bookings.reduce((s, b) => s + Number(b.depositRequired || 0), 0);
+  const lockExpiryLabel = first.lockExpiresAt
+    ? new Intl.DateTimeFormat('en-GB', {
+      timeZone: config.booking.timezone,
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(first.lockExpiresAt))
+    : null;
+
+  const lines = [
+    '<b>⏳ Twins Club - حجز أسبوعي متكرر معلّق بانتظار التأكيد</b>',
+    '',
+    `<b>كود السلسلة:</b> <code>${seriesCode}</code> (${bookings.length} أسابيع)`,
+    `<b>الملعب:</b> ${pitchName}`,
+    `<b>الميعاد:</b> ${escapeHtml(first.startTimeLabel)} - ${escapeHtml(first.endTimeLabel)} (${Number(
+      first.durationHours
+    )} ساعة)`,
+    '',
+    `<b>العميل:</b> ${customerName}`,
+    `<b>الهاتف:</b> <code>${customerPhone}</code>`,
+    `<b>طريقة الدفع المختارة:</b> ${paymentMethod}`,
+    '',
+    `<b>المطلوب تأكيده (دفع كامل مقدماً):</b> <b>${totalRequired} ${currency}</b>`,
+    '<b>التواريخ المحجوزة مؤقتاً:</b>',
+    ...bookings.map(
+      (b, idx) =>
+        `  ${idx + 1}. ${escapeHtml(b.date)} - <code>${escapeHtml(b.bookingCode)}</code>`
+    ),
+    '',
+    '<b>الحالة:</b> معلّق بانتظار تأكيد الإدارة',
+  ];
+
+  if (lockExpiryLabel) {
+    lines.push(`<b>ينتهي القفل المؤقت:</b> ${escapeHtml(lockExpiryLabel)}`);
+  }
+
+  if (first.notes) {
+    lines.push(`<b>ملاحظات:</b> ${escapeHtml(first.notes)}`);
+  }
+
+  return lines.join('\n');
+}
+
 export function formatBookingConfirmedHtml(booking) {
   const pitchName = escapeHtml(booking.pitch?.name || 'Pitch');
   const bookingCode = escapeHtml(booking.bookingCode);
@@ -105,8 +431,7 @@ export function formatBookingConfirmedHtml(booking) {
 
   if (booking.isRecurring && booking.seriesCode) {
     lines.push(
-      `<b>Recurring Series:</b> <code>${escapeHtml(booking.seriesCode)}</code> (Week ${
-        Number(booking.seriesWeekIndex || 1)
+      `<b>Recurring Series:</b> <code>${escapeHtml(booking.seriesCode)}</code> (Week ${Number(booking.seriesWeekIndex || 1)
       } / ${Number(booking.seriesTotalWeeks || 1)})`
     );
   }
@@ -161,7 +486,7 @@ export function formatSeriesConfirmedHtml(bookings) {
     '<b>Scheduled Dates:</b>',
     ...bookings.map(
       (b, idx) =>
-        `  ${idx + 1}. ${escapeHtml(b.date)} — <code>${escapeHtml(b.bookingCode)}</code>`
+        `  ${idx + 1}. ${escapeHtml(b.date)} - <code>${escapeHtml(b.bookingCode)}</code>`
     ),
   ];
 
@@ -196,7 +521,7 @@ export function formatConfirmedCancellationHtml(bookings) {
       (b) =>
         `  • ${escapeHtml(b.date)} (${escapeHtml(b.startTimeLabel)}-${escapeHtml(
           b.endTimeLabel
-        )}) — <code>${escapeHtml(b.bookingCode)}</code>`
+        )}) - <code>${escapeHtml(b.bookingCode)}</code>`
     ),
   ];
 
@@ -227,18 +552,29 @@ export function formatUpcomingReminderHtml(booking) {
   return lines.join('\n');
 }
 
+export async function sendBookingPendingAlert(booking) {
+  const html = formatBookingPendingHtml(booking);
+  return sendTelegramToAdmins(html);
+}
+
+export async function sendSeriesPendingAlert(bookings) {
+  const html = formatSeriesPendingHtml(bookings);
+  if (!html) return { total: 0, sentCount: 0, succeeded: [], failed: [] };
+  return sendTelegramToAdmins(html);
+}
+
 /**
  * Event 1: Immediate alert when a booking becomes CONFIRMED.
  */
 export async function sendBookingConfirmedAlert(booking) {
   const html = formatBookingConfirmedHtml(booking);
-  return sendTelegramToAdmins(html);
+  return sendTelegramToAdmins(html, { replyMarkup: buildAdminFilterInlineKeyboard() });
 }
 
 export async function sendSeriesConfirmedAlert(bookings) {
   const html = formatSeriesConfirmedHtml(bookings);
   if (!html) return { total: 0, sentCount: 0, succeeded: [], failed: [] };
-  return sendTelegramToAdmins(html);
+  return sendTelegramToAdmins(html, { replyMarkup: buildAdminFilterInlineKeyboard() });
 }
 
 export async function sendConfirmedCancellationAlert(bookings) {
@@ -252,5 +588,126 @@ export async function sendConfirmedCancellationAlert(bookings) {
  */
 export async function sendUpcomingBookingReminder(booking) {
   const html = formatUpcomingReminderHtml(booking);
-  return sendTelegramToAdmins(html);
+  return sendTelegramToAdmins(html, { replyMarkup: buildAdminFilterInlineKeyboard() });
+}
+
+export function formatCashProofReviewHtml(booking) {
+  const pitchName = escapeHtml(booking.pitch?.name || 'Pitch');
+  const bookingCode = escapeHtml(booking.bookingCode);
+  const customerName = escapeHtml(booking.customerName);
+  const customerPhone = escapeHtml(booking.customerPhone);
+  const dateStr = escapeHtml(booking.date);
+  const startLabel = escapeHtml(booking.startTimeLabel);
+  const endLabel = escapeHtml(booking.endTimeLabel);
+  const durationHours = Number(booking.durationHours);
+  const currency = escapeHtml(booking.currency || 'EGP');
+  const cashNumber = escapeHtml(booking.paymentProof?.cashNumberUsed || '—');
+  const senderPhone = booking.paymentProof?.senderPhone
+    ? escapeHtml(booking.paymentProof.senderPhone)
+    : null;
+  const transferRef = booking.paymentProof?.transferReference
+    ? escapeHtml(booking.paymentProof.transferReference)
+    : null;
+  const nextDayTag = booking.isNextDay ? ' (بعد منتصف الليل / Next Day)' : '';
+
+  const lines = [
+    '<b>🔔 Twins Club - طلب تأكيد تحويل كاش (إيصال مرفق)</b>',
+    '',
+    `<b>كود الحجز:</b> <code>${bookingCode}</code>`,
+    `<b>الملعب:</b> ${pitchName}`,
+    `<b>التاريخ:</b> ${dateStr}${nextDayTag}`,
+    `<b>الميعاد:</b> ${startLabel} - ${endLabel} (${durationHours} ساعة)`,
+    '',
+    `<b>العميل:</b> ${customerName}`,
+    `<b>الهاتف:</b> <code>${customerPhone}</code>`,
+    `<b>رقم الكاش المحوّل إليه:</b> <code>${cashNumber}</code>`,
+  ];
+
+  if (senderPhone) lines.push(`<b>الرقم المحوّل منه:</b> <code>${senderPhone}</code>`);
+  if (transferRef) lines.push(`<b>مرجع التحويل:</b> <code>${transferRef}</code>`);
+
+  lines.push(
+    '',
+    `<b>الإجمالي الكلي:</b> ${booking.totalAmount} ${currency}`,
+    `<b>العربون المطلوب تأكيد وصوله:</b> <b>${booking.depositRequired} ${currency}</b>`,
+    `<b>المتبقي عند الحضور:</b> ${booking.remainingOnSite} ${currency}`,
+    '',
+    '<b>⚠️ يرجى مراجعة التحويل على رقم الكاش وفحص صورة الإيصال في لوحة الإدارة ثم تأكيد الحجز أو رفضه.</b>'
+  );
+
+  if (booking.notes) {
+    lines.push(`<b>ملاحظات:</b> ${escapeHtml(booking.notes)}`);
+  }
+
+  return lines.join('\n');
+}
+
+export function formatSeriesCashProofReviewHtml(bookings) {
+  if (!Array.isArray(bookings) || bookings.length === 0) return '';
+  const first = bookings[0];
+  const pitchName = escapeHtml(first.pitch?.name || 'Pitch');
+  const seriesCode = escapeHtml(first.seriesCode || '');
+  const customerName = escapeHtml(first.customerName);
+  const customerPhone = escapeHtml(first.customerPhone);
+  const currency = escapeHtml(first.currency || 'EGP');
+  const totalRequired = bookings.reduce((s, b) => s + Number(b.depositRequired || 0), 0);
+  const cashNumber = escapeHtml(first.paymentProof?.cashNumberUsed || '—');
+  const senderPhone = first.paymentProof?.senderPhone
+    ? escapeHtml(first.paymentProof.senderPhone)
+    : null;
+  const transferRef = first.paymentProof?.transferReference
+    ? escapeHtml(first.paymentProof.transferReference)
+    : null;
+
+  const lines = [
+    '<b>🔔 Twins Club - طلب تأكيد تحويل كاش لحجز متكرر (إيصال مرفق)</b>',
+    '',
+    `<b>كود السلسلة:</b> <code>${seriesCode}</code> (${bookings.length} أسابيع)`,
+    `<b>الملعب:</b> ${pitchName}`,
+    `<b>الميعاد:</b> ${escapeHtml(first.startTimeLabel)} - ${escapeHtml(first.endTimeLabel)} (${Number(
+      first.durationHours
+    )} ساعة)`,
+    '',
+    `<b>العميل:</b> ${customerName}`,
+    `<b>الهاتف:</b> <code>${customerPhone}</code>`,
+    `<b>رقم الكاش المحوّل إليه:</b> <code>${cashNumber}</code>`,
+  ];
+
+  if (senderPhone) lines.push(`<b>الرقم المحوّل منه:</b> <code>${senderPhone}</code>`);
+  if (transferRef) lines.push(`<b>مرجع التحويل:</b> <code>${transferRef}</code>`);
+
+  lines.push(
+    '',
+    `<b>المبلغ المطلوب تأكيد وصوله (دفع كامل):</b> <b>${totalRequired} ${currency}</b>`,
+    '<b>التواريخ المحجوزة:</b>',
+    ...bookings.map(
+      (b, idx) => `  ${idx + 1}. ${escapeHtml(b.date)} - <code>${escapeHtml(b.bookingCode)}</code>`
+    ),
+    '',
+    '<b>⚠️ يرجى مراجعة التحويل على رقم الكاش وفحص صورة الإيصال في لوحة الإدارة ثم تأكيد الحجز أو رفضه.</b>'
+  );
+
+  if (first.notes) {
+    lines.push(`<b>ملاحظات:</b> ${escapeHtml(first.notes)}`);
+  }
+
+  return lines.join('\n');
+}
+
+export async function sendCashProofReviewAlert(booking, options = {}) {
+  const html = formatCashProofReviewHtml(booking);
+  return sendTelegramToAdmins(html, {
+    imageDataUrl: options.imageDataUrl || booking.paymentProof?.imageDataUrl,
+    replyMarkup: buildAdminFilterInlineKeyboard(),
+  });
+}
+
+export async function sendSeriesCashProofReviewAlert(bookings, options = {}) {
+  const html = formatSeriesCashProofReviewHtml(bookings);
+  if (!html) return { total: 0, sentCount: 0, succeeded: [], failed: [] };
+  const first = bookings[0];
+  return sendTelegramToAdmins(html, {
+    imageDataUrl: options.imageDataUrl || first?.paymentProof?.imageDataUrl,
+    replyMarkup: buildAdminFilterInlineKeyboard(),
+  });
 }

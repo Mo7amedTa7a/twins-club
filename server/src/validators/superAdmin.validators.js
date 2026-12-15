@@ -41,6 +41,13 @@ export const updatePlatformSettingsValidator = [
     .isBoolean()
     .withMessage('loyaltyEnabled must be a boolean')
     .toBoolean(),
+
+  body('cashWalletNumber')
+    .optional()
+    .isString()
+    .trim()
+    .matches(/^\+?[0-9]{8,15}$/)
+    .withMessage('cashWalletNumber must be a valid phone/wallet number (8-15 digits)'),
 ];
 
 export const claimRewardValidator = [

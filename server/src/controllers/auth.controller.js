@@ -1,6 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { matchedData } from 'express-validator';
-import { User } from '../models/User.js';
+import { User, generateMemberCode } from '../models/User.js';
 import { AppError } from '../utils/AppError.js';
 import { catchAsync } from '../utils/catchAsync.js';
 import {
@@ -65,6 +65,9 @@ export const login = catchAsync(async (req, res, next) => {
   const accessToken = signAccessToken(user);
   const refreshToken = signRefreshToken(user);
   user.refreshToken = hashToken(refreshToken);
+  if (!user.memberCode) {
+    user.memberCode = generateMemberCode();
+  }
   await user.save();
 
   setRefreshCookie(res, refreshToken);
@@ -119,6 +122,11 @@ export const refresh = catchAsync(async (req, res, next) => {
     return next(new AppError('Session expired, please log in again', 401));
   }
 
+  if (!user.memberCode) {
+    user.memberCode = generateMemberCode();
+    await user.save();
+  }
+
   const accessToken = signAccessToken(user);
   setRefreshCookie(res, newRefreshToken);
 
@@ -154,6 +162,34 @@ export const me = catchAsync(async (req, res, next) => {
   if (!user) {
     return next(new AppError('Not authenticated', 401));
   }
+
+  if (!user.memberCode) {
+    user.memberCode = generateMemberCode();
+    await user.save();
+  }
+
+  res.status(200).json({
+    status: 'success',
+    data: { user },
+  });
+});
+
+export const updateMe = catchAsync(async (req, res, next) => {
+  const updates = matchedData(req, { locations: ['body'], includeOptionals: false });
+  if (Object.keys(updates).length === 0) {
+    return next(new AppError('At least one profile field must be provided', 400));
+  }
+
+  const user = await User.findById(req.user.id);
+  if (!user) {
+    return next(new AppError('Not authenticated', 401));
+  }
+
+  if (updates.name !== undefined) user.name = updates.name;
+  if (updates.email !== undefined) user.email = updates.email;
+  if (!user.memberCode) user.memberCode = generateMemberCode();
+
+  await user.save();
 
   res.status(200).json({
     status: 'success',

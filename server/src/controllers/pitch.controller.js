@@ -115,6 +115,11 @@ export const getPitchAvailability = catchAsync(async (req, res, next) => {
     if (lock) {
       if (lock.status === 'CONFIRMED') {
         status = 'BOOKED';
+      } else if (lock.status === 'PENDING_ADMIN_REVIEW') {
+        status = 'PENDING_ADMIN_REVIEW';
+      } else if (lock.status === 'DRAFT_LOCKED') {
+        status = 'DRAFT_LOCKED';
+        lockExpiresAt = lock.expiresAt;
       } else if (lock.status === 'PENDING_PAYMENT') {
         status = 'PENDING_PAYMENT';
         lockExpiresAt = lock.expiresAt;

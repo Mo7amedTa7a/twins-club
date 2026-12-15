@@ -16,21 +16,22 @@ import { AppError } from '../utils/AppError.js';
 import { catchAsync } from '../utils/catchAsync.js';
 
 export const getPublicSettings = catchAsync(async (_req, res) => {
-  const s = await getPlatformSettings();
-  res.status(200).json({
-    status: 'success',
-    data: {
-      settings: {
-        platformFeeType: s.platformFeeType,
-        platformFeeValue: s.platformFeeValue,
-        platformFeeMode: s.platformFeeMode,
-        pointsPerBooking: s.pointsPerBooking,
-        freeBookingThreshold: s.freeBookingThreshold,
-        loyaltyEnabled: s.loyaltyEnabled,
-        currency: s.currency,
-      },
-    },
-  });
+      const settings = await getPlatformSettings();
+      res.status(200).json({
+        status: 'success',
+        data: {
+          settings: {
+            platformFeeType: settings.platformFeeType,
+            platformFeeValue: settings.platformFeeValue,
+            platformFeeMode: settings.platformFeeMode,
+            pointsPerBooking: settings.pointsPerBooking,
+            freeBookingThreshold: settings.freeBookingThreshold,
+            loyaltyEnabled: settings.loyaltyEnabled,
+            cashWalletNumber: settings.cashWalletNumber || '01067325586',
+            currency: settings.currency,
+          },
+        },
+      });
 });
 
 export const getMyLoyalty = catchAsync(async (req, res) => {

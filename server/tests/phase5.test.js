@@ -223,6 +223,45 @@ describe('Phase 5 - Super Admin Platform Fees, Loyalty Points, Free Rewards & An
     const guestBookingDoc = await Booking.findById(guestLock.body.data.booking.id);
     assert.equal(guestBookingDoc.loyaltyPointsAwarded, false);
 
+    // Even if a guest books using an existing registered member's phone WITHOUT signing in, 0 points are awarded
+    const unauthedSamePhoneLock = await request(app)
+      .post('/api/bookings/lock')
+      .send({
+        pitchId: pitch1.id,
+        date: futureDate,
+        startTime: '23:00',
+        durationHours: 1,
+        customerName: 'Unauthed Member',
+        customerPhone: '+201011001100',
+      });
+    assert.equal(unauthedSamePhoneLock.status, 201);
+    const unauthedPayload = JSON.stringify({
+      eventId: 'evt_unauthed_same_phone_1',
+      eventType: 'payment.succeeded',
+      bookingCode: unauthedSamePhoneLock.body.data.booking.bookingCode,
+      amount: 155,
+      currency: 'EGP',
+    });
+    const whUnauthed = await request(app)
+      .post('/api/payments/webhook')
+      .set('Content-Type', 'application/json')
+      .set('x-webhook-timestamp', String(nowSec))
+      .set('x-webhook-signature', signWebhookPayload(unauthedPayload, nowSec))
+      .send(unauthedPayload);
+    assert.equal(whUnauthed.status, 200);
+    const unauthedDoc = await Booking.findById(unauthedSamePhoneLock.body.data.booking.id);
+    assert.equal(unauthedDoc.loyaltyPointsAwarded, false);
+    const loyaltyBeforeCancel = await request(app)
+      .get('/api/settings/loyalty/me')
+      .set('Authorization', `Bearer ${customerToken}`);
+    assert.equal(loyaltyBeforeCancel.body.data.loyalty.pointsBalance, 50);
+
+    // Clean up unauthed test slot
+    await request(app)
+      .patch(`/api/bookings/admin/${unauthedDoc.id}/status`)
+      .set('Authorization', `Bearer ${clubAdminToken}`)
+      .send({ status: 'CANCELLED', cancelReason: 'Guest points test cleanup' });
+
     // Cancel registered booking -> claws back 50 points
     const cancelRes = await request(app)
       .patch(`/api/bookings/admin/${regBooking.id}/status`)
@@ -357,5 +396,28 @@ describe('Phase 5 - Super Admin Platform Fees, Loyalty Points, Free Rewards & An
       .send({ role: 'staff' });
     assert.equal(promote.status, 200);
     assert.equal(promote.body.data.user.role, 'staff');
+  });
+
+  it('5. Super Admin searches users by TCU-... code and opens member booking profile', async () => {
+    const meRes = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${customerToken}`);
+    assert.equal(meRes.status, 200);
+    const memberCode = meRes.body.data.user.memberCode;
+    assert.match(memberCode, /^TCU-[A-Z0-9]{6}$/);
+
+    const usersRes = await request(app)
+      .get(`/api/super-admin/users?search=${encodeURIComponent(memberCode)}`)
+      .set('Authorization', `Bearer ${superAdminToken}`);
+    assert.equal(usersRes.status, 200);
+    assert.equal(usersRes.body.data.users.length, 1);
+    assert.equal(usersRes.body.data.users[0].memberCode, memberCode);
+
+    const memberDetail = await request(app)
+      .get(`/api/bookings/admin/member/${memberCode}`)
+      .set('Authorization', `Bearer ${superAdminToken}`);
+    assert.equal(memberDetail.status, 200);
+    assert.equal(memberDetail.body.data.member.memberCode, memberCode);
+    assert.ok(memberDetail.body.data.bookings.length >= 1);
   });
 });

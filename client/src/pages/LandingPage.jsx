@@ -107,13 +107,13 @@ export function LandingPage() {
   ];
 
   return (
-    <div className="space-y-12 pb-8">
-      {/* 1. Flagship Stadium Hero */}
+    <div className="space-y-12">
+      {/* 1. Flagship Stadium Hero (Full-viewport edge-to-edge on mobile, boxed card on md+) */}
       <motion.section
         initial={{ opacity: 0, y: 14 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4, ease: 'easeOut' }}
-        className="relative overflow-hidden rounded-3xl stadium-hero-bg text-white p-6 sm:p-10 shadow-2xl shadow-brand-950/20"
+        className="relative overflow-hidden min-h-[calc(100svh-4.25rem)] flex flex-col justify-between stadium-hero-bg text-white p-5 sm:p-8 shadow-2xl shadow-brand-950/20 md:min-h-0 md:block md:rounded-3xl md:p-10"
       >
         {/* Subtle Architectural Pitch Lines */}
         <svg
@@ -130,7 +130,7 @@ export function LandingPage() {
           <rect x="862" y="122" width="110" height="176" stroke="white" strokeWidth="2" />
         </svg>
 
-        <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+        <div className="relative z-10 my-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
           <div className="lg:col-span-7 space-y-5">
             <div className="inline-flex items-center gap-2.5 rounded-xl bg-white/10 border border-white/20 border-r-[3px] border-r-amber-300 px-3.5 py-1.5 text-xs font-extrabold text-white backdrop-blur-xs shadow-xs">
               <svg
@@ -164,7 +164,7 @@ export function LandingPage() {
             </div>
 
             <p className="text-sm sm:text-base text-blue-100/95 leading-relaxed max-w-2xl">
-              احجز ساعتك على <strong>ملعب 1 (خماسي)</strong> أو <strong>ملعب 2 (سباعي)</strong> في ثوانٍ بدون مكالمات،
+              احجز ساعتك على <strong>ملعب 1 (خماسي)</strong> أو <strong>ملعب 2 (خماسي)</strong> في ثوانٍ بدون مكالمات،
               واستمتع بعد الماتش بالمطاعم والكافيه وصالة البلايستيشن - واجمع{' '}
               <strong className="text-amber-300">
                 {settings.pointsPerBooking} نقطة
@@ -256,6 +256,7 @@ export function LandingPage() {
         </div>
       </motion.section>
 
+      <div className="space-y-12 px-3 sm:px-6 md:px-0">
       {/* 2. Our Two Pitches Showcase (Dynamic Pricing from API) */}
       <section className="space-y-5" aria-labelledby="pitches-showcase-heading">
         <div className="flex flex-wrap items-end justify-between gap-3">
@@ -457,15 +458,16 @@ export function LandingPage() {
               <h2 id="loyalty-heading" className="text-2xl sm:text-3xl font-extrabold leading-tight">
                 سجّل حسابك واكسب{' '}
                 <span className="text-amber-300">{settings.pointsPerBooking} نقطة</span> على كل
-                حجز - ووصل لحجز مجاني بالكامل!
+                ساعة لعب - ووصل لحجز مجاني!
               </h2>
 
               <p className="text-sm text-blue-100/90 leading-relaxed">
-                كل حجز مؤكد من خلال حسابك المسجّل في الموقع يضيف رصيدك تلقائياً. عند وصولك إلى{' '}
+                كل ساعة لعب مؤكدة من خلال حسابك المسجّل في الموقع تضيف رصيدك تلقائياً (مثلاً ساعتان ={' '}
+                {settings.pointsPerBooking * 2} نقطة). عند وصولك إلى{' '}
                 <strong className="text-white">
                   {new Intl.NumberFormat('en-US').format(settings.freeBookingThreshold)} نقطة
                 </strong>{' '}
-                {bookingsNeeded > 0 ? `(حوالي ${bookingsNeeded} حجز)` : ''}، تحصل فوراً على قسيمة{' '}
+                {bookingsNeeded > 0 ? `(حوالي ${bookingsNeeded} ساعة لعب)` : ''}، تحصل فوراً على قسيمة{' '}
                 <strong className="text-emerald-300">حجز ساعة مجانية 100%</strong>!
               </p>
 
@@ -478,8 +480,8 @@ export function LandingPage() {
                   },
                   {
                     Icon: Award,
-                    title: `2. +${settings.pointsPerBooking} نقطة لكل حجز`,
-                    sub: 'تُضاف تلقائياً فور تأكيد الحجز',
+                    title: `2. +${settings.pointsPerBooking} نقطة لكل ساعة`,
+                    sub: 'تُضاف تلقائياً عن كل ساعة مؤكدة',
                   },
                   {
                     Icon: Gift,
@@ -512,7 +514,7 @@ export function LandingPage() {
                       {new Intl.NumberFormat('en-US').format(settings.freeBookingThreshold)} نقطة
                     </span>
                     <span className="text-xs font-bold text-turf-700">
-                      +{settings.pointsPerBooking} نقطة / حجز
+                      +{settings.pointsPerBooking} نقطة / ساعة
                     </span>
                   </div>
                   <div className="h-3 w-full rounded-full bg-slate-100 overflow-hidden p-0.5 border border-line">
@@ -544,6 +546,7 @@ export function LandingPage() {
           </div>
         </motion.section>
       )}
+      </div>
     </div>
   );
 }

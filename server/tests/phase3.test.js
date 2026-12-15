@@ -111,6 +111,8 @@ describe('Phase 3 - HMAC Payments Webhook, Append-Only Financial Ledger & Telegr
   });
 
   it('1. Initiates deposit payment with server-derived amount and rejects tampered fields', async () => {
+    sentTelegramMessages.length = 0;
+
     // Lock 2 night hours (19:00-21:00 -> pitchSubtotal 600 + 5 EGP platformFee = 605 total, deposit 305, remaining 300)
     const lockRes = await request(app)
       .post('/api/bookings/lock')
@@ -120,6 +122,7 @@ describe('Phase 3 - HMAC Payments Webhook, Append-Only Financial Ledger & Telegr
         date: futureDate,
         startTime: '19:00',
         durationHours: 2,
+        paymentMethod: 'INSTAPAY',
         notes: '<script>alert("xss")</script>',
       });
     assert.equal(lockRes.status, 201);
@@ -128,6 +131,13 @@ describe('Phase 3 - HMAC Payments Webhook, Append-Only Financial Ledger & Telegr
     assert.equal(onlineBooking.platformFee, 5);
     assert.equal(onlineBooking.totalAmount, 605);
     assert.equal(onlineBooking.depositRequired, 305);
+
+    // Pending confirmation Telegram alert delivered to BOTH admins with escaped HTML & booking details
+    assert.equal(sentTelegramMessages.length, 2);
+    assert.ok(sentTelegramMessages[0].html.includes(onlineBooking.bookingCode));
+    assert.ok(sentTelegramMessages[0].html.includes('INSTAPAY'));
+    assert.ok(sentTelegramMessages[0].html.includes('305'));
+    assert.doesNotMatch(sentTelegramMessages[0].html, /<script>/);
 
     // Reject client-supplied amount
     const tampered = await request(app).post('/api/payments/initiate').send({
@@ -400,6 +410,26 @@ describe('Phase 3 - HMAC Payments Webhook, Append-Only Financial Ledger & Telegr
       .set('Authorization', `Bearer ${adminToken}`);
     assert.equal(ledgerRes.status, 200);
     assert.equal(ledgerRes.body.data.pagination.total, 4);
+    // Cancel Walk-in booking with automatic refundCollected: true -> logs 100 EGP REFUND tx & frees slot
+    const refundCancelRes = await request(app)
+      .patch(`/api/bookings/admin/${manualRes.body.data.booking.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        status: 'CANCELLED',
+        cancelReason: 'Weather auto refund test',
+        paymentMethod: 'CASH',
+        refundCollected: true,
+      });
+    assert.equal(refundCancelRes.status, 200);
+    assert.equal(refundCancelRes.body.data.booking.status, 'CANCELLED');
+
+    const autoRefundTx = await Transaction.findOne({
+      booking: manualRes.body.data.booking.id,
+      type: 'REFUND',
+    });
+    assert.ok(autoRefundTx);
+    assert.equal(autoRefundTx.amount, 100);
+    assert.equal(autoRefundTx.direction, 'OUT');
   });
 
   it('5. Event 2 cron job sends upcoming booking reminder once (never twice) within 30-minute window', async () => {

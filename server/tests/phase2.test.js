@@ -431,20 +431,21 @@ describe('Phase 2 - Pitches, Pricing, Availability & Concurrency-Safe Booking En
     assert.equal(res.status, 201);
     const { bookingCode } = res.body.data.booking;
 
-    // Lookup with wrong phone returns 404
+    // Lookup with wrong phone returns 404 when phone is supplied
     const wrongPhone = await request(app).post('/api/bookings/lookup').send({
       bookingCode,
       customerPhone: '+201022222222',
     });
     assert.equal(wrongPhone.status, 404);
 
-    // Lookup with matching bookingCode + customerPhone succeeds
-    const validLookup = await request(app).post('/api/bookings/lookup').send({
+    // Code-only lookup succeeds and omits sensitive PII fields (phone/name)
+    const codeOnlyLookup = await request(app).post('/api/bookings/lookup').send({
       bookingCode,
-      customerPhone: '+201011111111',
     });
-    assert.equal(validLookup.status, 200);
-    assert.equal(validLookup.body.data.booking.bookingCode, bookingCode);
+    assert.equal(codeOnlyLookup.status, 200);
+    assert.equal(codeOnlyLookup.body.data.booking.bookingCode, bookingCode);
+    assert.equal(codeOnlyLookup.body.data.booking.customerPhone, undefined);
+    assert.equal(codeOnlyLookup.body.data.booking.customerName, undefined);
 
     // Another customer cannot cancel customer 1's booking
     const crossCancel = await request(app)
@@ -459,9 +460,37 @@ describe('Phase 2 - Pitches, Pricing, Availability & Concurrency-Safe Booking En
     assert.equal(myRes.status, 200);
     assert.ok(myRes.body.data.bookings.some((b) => b.bookingCode === bookingCode));
 
+    // Guest booking matching customer1's phone can be claimed into profile via POST /api/bookings/claim, while customer2 gets 404
+    const guestSamePhone = await request(app).post('/api/bookings/lock').send({
+      pitchId: pitch1.id,
+      date: futureDate,
+      startTime: '15:00',
+      durationHours: 1,
+      customerName: 'Guest Phone Match',
+      customerPhone: '+201011111111',
+    });
+    assert.equal(guestSamePhone.status, 201);
+    const guestCode = guestSamePhone.body.data.booking.bookingCode;
+
+    const wrongClaim = await request(app)
+      .post('/api/bookings/claim')
+      .set('Authorization', `Bearer ${otherCustomerToken}`)
+      .send({ bookingCode: guestCode });
+    assert.equal(wrongClaim.status, 404);
+
+    const validClaim = await request(app)
+      .post('/api/bookings/claim')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ bookingCode: guestCode });
+    assert.equal(validClaim.status, 200);
+    assert.equal(validClaim.body.data.linkedCount, 1);
+
     // Clean up
     await request(app)
       .post(`/api/bookings/${bookingCode}/cancel`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    await request(app)
+      .post(`/api/bookings/${guestCode}/cancel`)
       .set('Authorization', `Bearer ${customerToken}`);
   });
 
@@ -553,6 +582,43 @@ describe('Phase 2 - Pitches, Pricing, Availability & Concurrency-Safe Booking En
       'AVAILABLE'
     );
 
+    // Admin reschedules a booking from 16:00 (day 250+5=255) to 18:00 (night 350+5=355), freeing 16:00
+    const forResched = await request(app)
+      .post('/api/bookings/admin/manual')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        pitchId: pitch1.id,
+        date: futureDate,
+        startTime: '16:00',
+        durationHours: 1,
+        customerName: 'Move Time Team',
+        customerPhone: '+201055557777',
+        depositPaid: 100,
+      });
+    assert.equal(forResched.status, 201);
+    const movedId = forResched.body.data.booking.id;
+
+    const reschedRes = await request(app)
+      .patch(`/api/bookings/admin/${movedId}/reschedule`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ startTime: '18:00', durationHours: 1 });
+    assert.equal(reschedRes.status, 200);
+    assert.equal(reschedRes.body.data.booking.startTimeLabel, '18:00');
+    assert.equal(reschedRes.body.data.booking.totalAmount, 355);
+    assert.equal(reschedRes.body.data.booking.remainingOnSite, 255);
+
+    const availAfterMove = await request(app).get(
+      `/api/pitches/${pitch1.id}/availability?date=${futureDate}`
+    );
+    assert.equal(availAfterMove.body.data.slots.find((s) => s.startHour === 16).status, 'AVAILABLE');
+    assert.equal(availAfterMove.body.data.slots.find((s) => s.startHour === 18).status, 'BOOKED');
+
+    // Clean up moved booking
+    await request(app)
+      .patch(`/api/bookings/admin/${movedId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'CANCELLED', cancelReason: 'Reschedule test cleanup' });
+
     // Deleting a pitch with booking history soft-disables it instead of hard-deleting
     const softDeleteRes = await request(app)
       .delete(`/api/pitches/${pitch1.id}`)
@@ -560,5 +626,84 @@ describe('Phase 2 - Pitches, Pricing, Availability & Concurrency-Safe Booking En
     assert.equal(softDeleteRes.status, 200);
     assert.equal(softDeleteRes.body.data.softDeleted, true);
     assert.equal(softDeleteRes.body.data.pitch.isActive, false);
+  });
+
+  it('7. Activates TCU memberCode across admin lookup, quick manual booking, admin bookings filter, and 2-factor public lookup', async () => {
+    const meRes = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${customerToken}`);
+    assert.equal(meRes.status, 200);
+    const memberCode = meRes.body.data.user.memberCode;
+    assert.match(memberCode, /^TCU-[A-Z0-9]{6}$/);
+
+    // Customer cannot access admin member lookup endpoint
+    const forbiddenLookup = await request(app)
+      .get(`/api/bookings/admin/member/${memberCode}`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    assert.equal(forbiddenLookup.status, 403);
+
+    // Admin fetches player profile & bookings via TCU-...
+    const adminMemberRes = await request(app)
+      .get(`/api/bookings/admin/member/${memberCode}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    assert.equal(adminMemberRes.status, 200);
+    assert.equal(adminMemberRes.body.data.member.memberCode, memberCode);
+    assert.equal(adminMemberRes.body.data.member.name, 'Customer One');
+
+    // Admin creates quick manual booking using ONLY memberCode (no name/phone needed)
+    const manualByCode = await request(app)
+      .post('/api/bookings/admin/manual')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        pitchId: pitch2.id,
+        date: futureDate,
+        startTime: '14:00',
+        durationHours: 1,
+        memberCode,
+        depositPaid: 100,
+      });
+    assert.equal(manualByCode.status, 201);
+    const createdBooking = manualByCode.body.data.booking;
+    assert.equal(createdBooking.customerName, 'Customer One');
+    assert.equal(createdBooking.customerPhone, '+201011111111');
+    assert.equal(createdBooking.loyaltyPointsAwarded, true);
+    assert.equal(createdBooking.loyaltyPointsAmount, 50);
+
+    // Booking is automatically saved in player's /api/bookings/my
+    const myRes = await request(app)
+      .get('/api/bookings/my')
+      .set('Authorization', `Bearer ${customerToken}`);
+    assert.equal(myRes.status, 200);
+    assert.ok(myRes.body.data.bookings.some((b) => b.bookingCode === createdBooking.bookingCode));
+
+    // Admin bookings list filters by TCU-... and includes member summary card data
+    const adminListRes = await request(app)
+      .get(`/api/bookings/admin?search=${encodeURIComponent(memberCode)}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    assert.equal(adminListRes.status, 200);
+    assert.equal(adminListRes.body.data.member.memberCode, memberCode);
+    assert.ok(
+      adminListRes.body.data.bookings.some((b) => b.bookingCode === createdBooking.bookingCode)
+    );
+
+    // If wrong optional phone is supplied alongside TCU-..., still rejects with 404
+    const wrongPhoneLookup = await request(app)
+      .post('/api/bookings/lookup')
+      .send({ bookingCode: memberCode, customerPhone: '+201022222222' });
+    assert.equal(wrongPhoneLookup.status, 404);
+
+    // Public code-only lookup with TCU-... returns member points + bookings WITHOUT leaking phone PII
+    const codeOnlyMemberLookup = await request(app)
+      .post('/api/bookings/lookup')
+      .send({ bookingCode: memberCode });
+    assert.equal(codeOnlyMemberLookup.status, 200);
+    assert.equal(codeOnlyMemberLookup.body.data.member.memberCode, memberCode);
+    assert.equal(codeOnlyMemberLookup.body.data.member.phone, undefined);
+    assert.ok(codeOnlyMemberLookup.body.data.member.pointsBalance >= 50);
+    assert.ok(
+      codeOnlyMemberLookup.body.data.seriesBookings.some(
+        (b) => b.bookingCode === createdBooking.bookingCode && b.customerPhone === undefined
+      )
+    );
   });
 });

@@ -1,6 +1,18 @@
+import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { config } from '../config/env.js';
+
+const MEMBER_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function generateMemberCode() {
+  const bytes = crypto.randomBytes(6);
+  let suffix = '';
+  for (let i = 0; i < 6; i += 1) {
+    suffix += MEMBER_ALPHABET[bytes[i] % MEMBER_ALPHABET.length];
+  }
+  return `TCU-${suffix}`;
+}
 
 const userSchema = new mongoose.Schema(
   {
@@ -54,6 +66,14 @@ const userSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    memberCode: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      unique: true,
+      sparse: true,
+      index: true,
+    },
     // Stores the SHA-256 hash of the active refresh token (never the raw JWT).
     // Single-field design enforces one active session per user (new login replaces prior session).
     refreshToken: {
@@ -75,6 +95,12 @@ const userSchema = new mongoose.Schema(
     },
   }
 );
+
+userSchema.pre('save', function ensureMemberCode() {
+  if (this.isNew && !this.memberCode) {
+    this.memberCode = generateMemberCode();
+  }
+});
 
 userSchema.methods.comparePassword = function comparePassword(plainPassword) {
   return bcrypt.compare(plainPassword, this.passwordHash);

@@ -28,7 +28,7 @@ const bookingSlotSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['PENDING_PAYMENT', 'CONFIRMED'],
+      enum: ['DRAFT_LOCKED', 'PENDING_ADMIN_REVIEW', 'PENDING_PAYMENT', 'CONFIRMED'],
       required: true,
     },
     expiresAt: {

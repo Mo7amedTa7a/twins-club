@@ -1,17 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertTriangle,
   Award,
-  Check,
+  CalendarClock,
   ChevronUp,
-  CreditCard,
   Gift,
-  Phone,
+  Repeat,
   ShieldCheck,
-  Smartphone,
   Sparkles,
-  User,
-  Zap,
+  Wallet,
 } from 'lucide-react';
 import {
   formatDateAr,
@@ -19,15 +17,8 @@ import {
   formatMoney,
   formatSlotRangeAr,
 } from '../../utils/bookingPricing.js';
+import { Link } from 'react-router-dom';
 import { Button } from '../ui/Button.jsx';
-
-const PHONE_REGEX = /^\+?[0-9]{8,15}$/;
-
-const PAYMENT_OPTIONS = [
-  { id: 'INSTAPAY', label: 'إنستا باي', sub: 'تحويل فوري', Icon: Zap },
-  { id: 'WALLET', label: 'محفظة', sub: 'فودافون / كاش', Icon: Smartphone },
-  { id: 'CARD', label: 'بطاقة', sub: 'فيزا / ماستر', Icon: CreditCard },
-];
 
 export function BookingSummaryPanel({
   pitch,
@@ -38,56 +29,26 @@ export function BookingSummaryPanel({
   availableRewards = [],
   selectedRewardCode = '',
   onSelectRewardCode,
+  repeatWeeks = 1,
+  onChangeRepeatWeeks,
+  recurringPreview = null,
+  isLoadingPreview = false,
+  previewError = null,
   user,
   isSubmitting,
   onSubmit,
   onClearSelection,
 }) {
-  const [customerName, setCustomerName] = useState(user?.name || '');
-  const [customerPhone, setCustomerPhone] = useState(user?.phone || '');
-  const [paymentMethod, setPaymentMethod] = useState('INSTAPAY');
   const [notes, setNotes] = useState('');
-  const [fieldErrors, setFieldErrors] = useState({});
   const [mobileExpanded, setMobileExpanded] = useState(false);
-
-  useEffect(() => {
-    if (user?.name && !customerName) setCustomerName(user.name);
-    if (user?.phone && !customerPhone) setCustomerPhone(user.phone);
-  }, [user, customerName, customerPhone]);
-
-  useEffect(() => {
-    if (!pricing) setMobileExpanded(false);
-  }, [pricing]);
-
-  const validateForm = () => {
-    const errs = {};
-    const cleanName = customerName.trim();
-    const cleanPhone = customerPhone.trim().replace(/[\s-]+/g, '');
-
-    if (cleanName.length < 2 || cleanName.length > 60) {
-      errs.customerName = 'يرجى إدخال الاسم بالكامل (من 2 إلى 60 حرفاً).';
-    }
-    if (!PHONE_REGEX.test(cleanPhone)) {
-      errs.customerPhone = 'يرجى إدخال رقم هاتف صحيح (من 8 إلى 15 رقماً).';
-    }
-    if (notes.trim().length > 300) {
-      errs.notes = 'الملاحظات يجب ألا تزيد عن 300 حرف.';
-    }
-
-    setFieldErrors(errs);
-    return { valid: Object.keys(errs).length === 0, cleanName, cleanPhone };
-  };
 
   const handleFormSubmit = async (e) => {
     e.preventDefault();
     if (!pricing || isSubmitting) return;
-    const { valid, cleanName, cleanPhone } = validateForm();
-    if (!valid) return;
 
     await onSubmit({
-      customerName: cleanName,
-      customerPhone: cleanPhone,
-      paymentMethod,
+      customerName: user?.name || undefined,
+      customerPhone: user?.phone || undefined,
       notes: notes.trim() || undefined,
       rewardCode: selectedRewardCode || undefined,
     });
@@ -95,10 +56,39 @@ export function BookingSummaryPanel({
 
   const canRedeemFree = availableRewards.length > 0 && selectedSlots.length === 1;
   const isFree = Boolean(pricing?.isFreeReward);
+  const isRecurringMode = !isFree && repeatWeeks > 1;
+  const previewSummary = recurringPreview?.summary || null;
+  const occurrences = recurringPreview?.occurrences || [];
+  const recurringReady = Boolean(isRecurringMode && previewSummary?.canBookRecurring);
+  const recurringBlockedInsufficientWeeks = Boolean(
+    isRecurringMode && !isLoadingPreview && previewSummary && !previewSummary.canBookRecurring
+  );
+
+  const effectiveTotalAmount = recurringReady ? previewSummary.totalAmount : pricing?.totalAmount || 0;
+  const effectiveDepositRequired = recurringReady
+    ? previewSummary.depositRequired
+    : pricing?.depositRequired || 0;
+  const effectiveRemainingOnSite = recurringReady
+    ? previewSummary.remainingOnSite
+    : pricing?.remainingOnSite || 0;
+  const effectivePitchSubtotal = recurringReady
+    ? previewSummary.pitchSubtotal
+    : pricing?.pitchSubtotal || 0;
+  const effectivePlatformFee = recurringReady
+    ? previewSummary.platformFee
+    : pricing?.platformFee || 0;
+
+  const estimatedPoints = recurringReady
+    ? previewSummary.estimatedPoints
+    : (pricing?.durationHours || 0) * (platformSettings?.pointsPerBooking || 0);
+
   const showAddedFee =
     !isFree &&
-    pricing?.platformFee > 0 &&
+    effectivePlatformFee > 0 &&
     pricing?.platformFeeMode === 'ADDED_TO_CUSTOMER';
+
+  const submitDisabled =
+    isSubmitting || (isRecurringMode && (isLoadingPreview || !recurringReady || Boolean(previewError)));
 
   const renderFormContent = () => (
     <div className="space-y-4">
@@ -173,6 +163,148 @@ export function BookingSummaryPanel({
               </div>
             )}
 
+            {/* Recurring Weekly Mode Switcher (This week only vs 2-4 weeks recurring) */}
+            {!isFree && (
+              <div className="rounded-2xl border border-brand-600/25 bg-surface p-3.5 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-extrabold text-brand-900">
+                  <Repeat className="w-4 h-4 text-brand-700 shrink-0" aria-hidden="true" />
+                  <span>هل تريد الحجز لهذا الأسبوع فقط أم تثبيته أسبوعياً؟</span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onChangeRepeatWeeks?.(1)}
+                    className={`text-right rounded-xl border p-2.5 transition-all cursor-pointer ${
+                      repeatWeeks === 1
+                        ? 'bg-brand-50 border-brand-700 ring-1 ring-brand-700 text-brand-950'
+                        : 'bg-app border-line text-ink-muted hover:bg-slate-100'
+                    }`}
+                  >
+                    <span className="block text-xs font-extrabold">هذا الأسبوع فقط</span>
+                    <span className="block text-[10px] opacity-85 mt-0.5">
+                      يتاح الميعاد للجميع الأسبوع القادم
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onChangeRepeatWeeks?.(repeatWeeks > 1 ? repeatWeeks : 4)}
+                    className={`text-right rounded-xl border p-2.5 transition-all cursor-pointer ${
+                      repeatWeeks > 1
+                        ? 'bg-brand-50 border-brand-700 ring-1 ring-brand-700 text-brand-950'
+                        : 'bg-app border-line text-ink-muted hover:bg-slate-100'
+                    }`}
+                  >
+                    <span className="block text-xs font-extrabold">تثبيت لأكثر من أسبوع</span>
+                    <span className="block text-[10px] opacity-85 mt-0.5">
+                      تكرار أسبوعي (دفع كامل مقدماً)
+                    </span>
+                  </button>
+                </div>
+
+                {repeatWeeks > 1 && (
+                  <div className="space-y-2.5 pt-1 border-t border-line/70">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-ink-muted">عدد الأسابيع:</span>
+                      <div className="flex items-center gap-1.5">
+                        {[2, 3, 4].map((w) => (
+                          <button
+                            key={w}
+                            type="button"
+                            onClick={() => onChangeRepeatWeeks?.(w)}
+                            className={`min-h-8 px-2.5 py-1 rounded-lg text-xs font-extrabold border transition-colors cursor-pointer ${
+                              repeatWeeks === w
+                                ? 'bg-brand-700 border-brand-800 text-white'
+                                : 'bg-surface border-line text-ink hover:bg-slate-100'
+                            }`}
+                          >
+                            {w} {w === 2 ? 'أسبوعان' : 'أسابيع'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {isLoadingPreview && (
+                      <div className="rounded-xl bg-app border border-line p-3 text-xs text-ink-muted flex items-center gap-2">
+                        <CalendarClock className="w-4 h-4 animate-spin text-brand-700" aria-hidden="true" />
+                        <span>جاري فحص توفر الميعاد خلال الأسابيع القادمة...</span>
+                      </div>
+                    )}
+
+                    {previewError && !isLoadingPreview && (
+                      <div className="rounded-xl bg-red-50 border border-red-200 p-2.5 text-xs text-red-800 font-semibold">
+                        {previewError}
+                      </div>
+                    )}
+
+                    {!isLoadingPreview && occurrences.length > 0 && (
+                      <div className="space-y-1.5">
+                        {occurrences.map((occ) => (
+                          <div
+                            key={occ.date}
+                            className={`rounded-xl border px-2.5 py-2 flex items-center justify-between gap-2 text-xs ${
+                              occ.available
+                                ? 'bg-emerald-50/70 border-emerald-200 text-ink'
+                                : 'bg-slate-100 border-slate-200 text-ink-muted'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <span className="font-extrabold text-[11px] block truncate">
+                                الأسبوع {occ.weekNumber}: {formatDateAr(occ.date)}
+                              </span>
+                              <span
+                                className={`text-[10px] font-bold ${
+                                  occ.available
+                                    ? 'text-turf-700'
+                                    : occ.status === 'PENDING_PAYMENT'
+                                      ? 'text-amber-700'
+                                      : 'text-red-600'
+                                }`}
+                              >
+                                {occ.available
+                                  ? 'متاح للحجز'
+                                  : occ.status === 'BOOKED'
+                                    ? 'محجوز مسبقاً (سيتم تخطيه)'
+                                    : occ.status === 'PENDING_PAYMENT'
+                                      ? 'معلّق الدفع (سيتم تخطيه)'
+                                      : 'غير متاح في هذه المدة'}
+                              </span>
+                            </div>
+                            <span
+                              className={`font-extrabold shrink-0 ${
+                                occ.available ? 'text-brand-900' : 'line-through opacity-60'
+                              }`}
+                            >
+                              {formatMoney(occ.pricing.totalAmount, occ.pricing.currency)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {recurringBlockedInsufficientWeeks && (
+                      <div className="rounded-xl bg-amber-50 border border-amber-300 p-3 space-y-2 text-xs text-amber-950">
+                        <div className="flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-accent-600 shrink-0 mt-0.5" aria-hidden="true" />
+                          <span className="font-semibold leading-relaxed">
+                            لا توجد أسابيع قادمة كافية في هذا الميعاد لتكرار الحجز (أقل من أسبوعين متاحين). يمكنك الحجز لهذا الأسبوع فقط.
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onChangeRepeatWeeks?.(1)}
+                          className="w-full min-h-9 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold transition-colors cursor-pointer"
+                        >
+                          احجز هذا الأسبوع فقط بدلاً من التكرار
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Selected Booking Card */}
             <div className="rounded-2xl border border-brand-700/20 bg-gradient-to-b from-brand-50/80 to-white p-4 space-y-3 text-sm">
               <div className="flex items-center justify-between">
@@ -182,7 +314,9 @@ export function BookingSummaryPanel({
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-xs text-ink-muted">التاريخ</span>
+                <span className="text-xs text-ink-muted">
+                  {recurringReady ? 'بداية التكرار' : 'التاريخ'}
+                </span>
                 <span className="font-bold text-ink text-xs sm:text-sm">
                   {formatDateAr(dateStr)}
                 </span>
@@ -193,6 +327,17 @@ export function BookingSummaryPanel({
                   {formatSlotRangeAr(pricing.startTimeLabel, pricing.endTimeLabel)}
                 </span>
               </div>
+              {recurringReady && (
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-ink-muted">الأسابيع المؤكدة بالحجز</span>
+                  <span className="font-extrabold text-turf-700 text-xs">
+                    {previewSummary.availableWeeksCount} أسابيع أسبوعياً
+                    {previewSummary.conflictWeeksCount > 0
+                      ? ` (تخطّي ${previewSummary.conflictWeeksCount})`
+                      : ''}
+                  </span>
+                </div>
+              )}
 
               {selectedSlots.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 pt-1">
@@ -221,10 +366,11 @@ export function BookingSummaryPanel({
                           : pricing.durationHours === 2
                             ? 'ساعتان'
                             : `${pricing.durationHours} ساعات`}
+                        {recurringReady ? ` × ${previewSummary.availableWeeksCount} أسابيع` : ''}
                         )
                       </span>
                       <span className="font-bold text-ink">
-                        {formatMoney(pricing.pitchSubtotal, pricing.currency)}
+                        {formatMoney(effectivePitchSubtotal, pricing.currency)}
                       </span>
                     </div>
 
@@ -232,7 +378,7 @@ export function BookingSummaryPanel({
                       <div className="flex items-center justify-between text-xs text-ink-muted">
                         <span>رسوم خدمة الموقع</span>
                         <span className="font-bold text-brand-700">
-                          +{formatMoney(pricing.platformFee, pricing.currency)}
+                          +{formatMoney(effectivePlatformFee, pricing.currency)}
                         </span>
                       </div>
                     )}
@@ -240,7 +386,7 @@ export function BookingSummaryPanel({
                     <div className="flex items-center justify-between text-xs text-ink-muted pt-1 border-t border-line/60">
                       <span className="font-bold text-ink">الإجمالي الكلي</span>
                       <span className="font-extrabold text-ink text-sm">
-                        {formatMoney(pricing.totalAmount, pricing.currency)}
+                        {formatMoney(effectiveTotalAmount, pricing.currency)}
                       </span>
                     </div>
                   </>
@@ -251,144 +397,85 @@ export function BookingSummaryPanel({
                     }`}
                 >
                   <span className="text-xs font-bold text-white/90">
-                    {isFree ? 'حجز مجاني بمكافأة النقاط' : 'العربون المطلوب الآن'}
+                    {isFree
+                      ? 'حجز مجاني بمكافأة النقاط'
+                      : recurringReady
+                        ? 'المطلوب دفعه الآن (كامل الأسابيع مقدماً)'
+                        : 'العربون المطلوب الآن'}
                   </span>
                   <motion.span
-                    key={pricing.depositRequired}
+                    key={effectiveDepositRequired}
                     initial={{ scale: 1.08 }}
                     animate={{ scale: 1 }}
                     className="text-base font-extrabold"
                   >
-                    {formatMoney(pricing.depositRequired, pricing.currency)}
+                    {formatMoney(effectiveDepositRequired, pricing.currency)}
                   </motion.span>
                 </div>
 
                 {!isFree && (
-                  <div className="flex items-center justify-between text-xs bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-amber-950">
+                  <div
+                    className={`flex items-center justify-between text-xs rounded-xl px-3 py-2 border ${
+                      recurringReady
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                        : 'bg-amber-50 border-amber-200 text-amber-950'
+                    }`}
+                  >
                     <span className="font-medium">المتبقي عند الوصول للنادي</span>
                     <span className="font-extrabold">
-                      {formatMoney(pricing.remainingOnSite, pricing.currency)}
+                      {recurringReady
+                        ? `${formatMoney(0, pricing.currency)} (مدفوع مقدماً)`
+                        : formatMoney(effectiveRemainingOnSite, pricing.currency)}
                     </span>
                   </div>
                 )}
 
-                {user && !isFree && platformSettings?.loyaltyEnabled && (
-                  <div className="flex items-center justify-between text-[11px] bg-emerald-50/70 border border-emerald-200/70 rounded-xl px-3 py-1.5 text-turf-700 font-bold">
-                    <span className="inline-flex items-center gap-1">
-                      <Award className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>نقاط ستربحها عند التأكيد</span>
-                    </span>
-                    <span>+{platformSettings.pointsPerBooking} نقطة</span>
-                  </div>
+                {!isFree && platformSettings?.loyaltyEnabled && (
+                  user ? (
+                    <div className="flex items-center justify-between text-[11px] bg-emerald-50/70 border border-emerald-200/70 rounded-xl px-3 py-1.5 text-turf-700 font-bold">
+                      <span className="inline-flex items-center gap-1">
+                        <Award className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>
+                          نقاط ستربحها عند التأكيد ({pricing.durationHours} س ×{' '}
+                          {platformSettings.pointsPerBooking}
+                          {recurringReady ? ` × ${previewSummary.availableWeeksCount} أسابيع` : ''})
+                        </span>
+                      </span>
+                      <span>+{estimatedPoints} نقطة</span>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl bg-amber-50/90 border border-amber-300 px-3 py-2 text-[11px] space-y-1 text-amber-950">
+                      <div className="flex items-center justify-between font-extrabold">
+                        <span className="inline-flex items-center gap-1">
+                          <AlertTriangle className="w-3.5 h-3.5 text-accent-600 shrink-0" aria-hidden="true" />
+                          <span>بدون تسجيل دخول: 0 نقطة</span>
+                        </span>
+                        <span className="text-red-700 font-extrabold">لا تُحتسب نقاط</span>
+                      </div>
+                      <p className="text-[11px] text-amber-900 leading-relaxed">
+                        يجب إنشاء حساب وتسجيل الدخول على الموقع لاحتساب{' '}
+                        <strong>+{estimatedPoints} نقطة</strong> لهذا الحجز.
+                      </p>
+                      <Link
+                        to="/login"
+                        className="inline-block font-extrabold text-brand-800 hover:underline"
+                      >
+                        سجّل دخولك أو أنشئ حساباً الآن ←
+                      </Link>
+                    </div>
+                  )
                 )}
               </div>
             </div>
 
-            {/* Checkout Form */}
+            {/* Checkout Step Action */}
             <form onSubmit={handleFormSubmit} noValidate className="space-y-3.5">
-              <div>
-                <label
-                  htmlFor="booking-name"
-                  className="block text-xs font-bold text-ink mb-1.5"
-                >
-                  الاسم الكامل
-                </label>
-                <div className="relative">
-                  <User
-                    className="w-4 h-4 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                    aria-hidden="true"
-                  />
-                  <input
-                    id="booking-name"
-                    type="text"
-                    value={customerName}
-                    onChange={(e) => {
-                      setCustomerName(e.target.value);
-                      if (fieldErrors.customerName) {
-                        setFieldErrors((p) => ({ ...p, customerName: undefined }));
-                      }
-                    }}
-                    placeholder="مثال: أحمد محمود"
-                    autoComplete="name"
-                    className="w-full min-h-11 pr-9 pl-3 rounded-xl border border-line bg-surface text-sm text-ink placeholder:text-slate-400 focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/20"
-                  />
-                </div>
-                {fieldErrors.customerName && (
-                  <p className="text-xs text-red-600 font-medium mt-1">
-                    {fieldErrors.customerName}
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <label
-                  htmlFor="booking-phone"
-                  className="block text-xs font-bold text-ink mb-1.5"
-                >
-                  رقم الهاتف (واتساب / اتصال)
-                </label>
-                <div className="relative">
-                  <Phone
-                    className="w-4 h-4 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                    aria-hidden="true"
-                  />
-                  <input
-                    id="booking-phone"
-                    type="tel"
-                    dir="ltr"
-                    value={customerPhone}
-                    onChange={(e) => {
-                      setCustomerPhone(e.target.value);
-                      if (fieldErrors.customerPhone) {
-                        setFieldErrors((p) => ({ ...p, customerPhone: undefined }));
-                      }
-                    }}
-                    placeholder="01012345678"
-                    autoComplete="tel"
-                    className="w-full min-h-11 pr-9 pl-3 text-right rounded-xl border border-line bg-surface text-sm text-ink placeholder:text-slate-400 focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/20"
-                  />
-                </div>
-                {fieldErrors.customerPhone && (
-                  <p className="text-xs text-red-600 font-medium mt-1">
-                    {fieldErrors.customerPhone}
-                  </p>
-                )}
-              </div>
-
               {!isFree && (
-                <div>
-                  <span className="block text-xs font-bold text-ink mb-1.5">
-                    طريقة دفع العربون
-                  </span>
-                  <div className="grid grid-cols-3 gap-2">
-                    {PAYMENT_OPTIONS.map(({ id, label, sub, Icon }) => {
-                      const active = paymentMethod === id;
-                      return (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => setPaymentMethod(id)}
-                          className={`relative min-h-[60px] px-2 py-2 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center ${active
-                              ? 'bg-brand-50 border-brand-700 text-brand-900 ring-1 ring-brand-700'
-                              : 'bg-surface border-line text-ink-muted hover:bg-app'
-                            }`}
-                        >
-                          {active && (
-                            <span className="absolute top-1.5 left-1.5 h-3.5 w-3.5 rounded-full bg-brand-700 text-white flex items-center justify-center">
-                              <Check className="w-2.5 h-2.5 stroke-[3]" />
-                            </span>
-                          )}
-                          <Icon
-                            className={`w-4 h-4 mb-0.5 ${active ? 'text-brand-700' : 'text-ink-muted'
-                              }`}
-                            aria-hidden="true"
-                          />
-                          <span className="block text-xs font-bold leading-tight">{label}</span>
-                          <span className="block text-[10px] opacity-80">{sub}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                <div className="rounded-xl bg-brand-50/75 border border-brand-600/20 p-3 flex items-start gap-2.5 text-xs text-brand-950">
+                  <Wallet className="w-4 h-4 text-brand-700 shrink-0 mt-0.5" aria-hidden="true" />
+                  <p className="leading-relaxed">
+                    عند الضغط سيتم قفل الساعات باسمك لمدة <strong>10 دقائق</strong> ونقلك لصفحة الدفع برقم الكاش ورفع صورة الإيصال.
+                  </p>
                 </div>
               )}
 
@@ -407,24 +494,23 @@ export function BookingSummaryPanel({
                   placeholder="مثال: نحتاج كرة إضافية"
                   className="w-full min-h-11 px-3 rounded-xl border border-line bg-surface text-sm text-ink placeholder:text-slate-400 focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/20"
                 />
-                {fieldErrors.notes && (
-                  <p className="text-xs text-red-600 font-medium mt-1">{fieldErrors.notes}</p>
-                )}
               </div>
 
               <Button
                 type="submit"
                 size="lg"
                 variant={isFree ? 'success' : 'primary'}
-                disabled={isSubmitting}
+                disabled={submitDisabled}
                 className="w-full"
               >
                 <span>
                   {isSubmitting
-                    ? 'جاري التنفيذ...'
+                    ? 'جاري تأمين الميعاد...'
                     : isFree
                       ? 'تأكيد الحجز المجاني الآن (0 ج.م)'
-                      : `تثبيت الحجز - عربون ${formatMoney(pricing.depositRequired, pricing.currency)}`}
+                      : recurringReady
+                        ? `تثبيت ${previewSummary.availableWeeksCount} أسابيع والدفع كاش - ${formatMoney(effectiveDepositRequired, pricing.currency)}`
+                        : `تثبيت الحجز والدفع - عربون ${formatMoney(effectiveDepositRequired, pricing.currency)}`}
                 </span>
               </Button>
 
@@ -433,7 +519,9 @@ export function BookingSummaryPanel({
                 <span>
                   {isFree
                     ? 'سيتم تأكيد ساعتك المجانية فوراً بقسيمة النقاط'
-                    : 'يتم تأمين الساعات لك لمدة 10 دقائق لإتمام دفع العربون'}
+                    : recurringReady
+                      ? 'يتم إغلاق الأسابيع المتاحة لك لمدة 10 دقائق لإتمام التحويل ورفع الإيصال'
+                      : 'يتم إغلاق الساعات لباقي اللاعبين لمدة 10 دقائق لحين رفع صورة التحويل'}
                 </span>
               </p>
             </form>
@@ -494,17 +582,22 @@ export function BookingSummaryPanel({
               <div className="max-w-lg mx-auto flex items-center justify-between gap-3">
                 <div>
                   <div className="text-xs font-semibold text-ink-muted">
-                    {pricing.durationHours} ساعة •{' '}
+                    {pricing.durationHours} ساعة
+                    {recurringReady ? ` × ${previewSummary.availableWeeksCount} أسابيع` : ''} •{' '}
                     {formatSlotRangeAr(pricing.startTimeLabel, pricing.endTimeLabel)}
                   </div>
                   <div className="text-sm font-extrabold text-brand-900">
                     {isFree ? (
                       <span className="text-turf-700">حجز مجاني (0 ج.م)</span>
+                    ) : recurringReady ? (
+                      <span>
+                        دفع كامل {formatMoney(effectiveDepositRequired, pricing.currency)}
+                      </span>
                     ) : (
                       <>
-                        عربون {formatMoney(pricing.depositRequired, pricing.currency)}{' '}
+                        عربون {formatMoney(effectiveDepositRequired, pricing.currency)}{' '}
                         <span className="text-xs font-medium text-ink-muted">
-                          (الإجمالي {formatMoney(pricing.totalAmount, pricing.currency)})
+                          (الإجمالي {formatMoney(effectiveTotalAmount, pricing.currency)})
                         </span>
                       </>
                     )}

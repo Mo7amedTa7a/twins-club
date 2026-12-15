@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { BarChart3, CalendarRange, RefreshCw, Settings2 } from 'lucide-react';
-import { Navigate } from 'react-router-dom';
+import { BarChart3, CalendarRange, ClipboardList, RefreshCw, Settings2 } from 'lucide-react';
+import { Navigate, useNavigate } from 'react-router-dom';
+import { AdminBookingsView } from '../components/admin/AdminBookingsView.jsx';
 import { BookingDetailDrawer } from '../components/admin/BookingDetailDrawer.jsx';
 import { FinanceView } from '../components/admin/FinanceView.jsx';
 import { KpiStrip } from '../components/admin/KpiStrip.jsx';
@@ -13,11 +14,18 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { api } from '../lib/api.js';
 import { formatDateAr, getTodayDateStr } from '../utils/bookingPricing.js';
 
-export function AdminPage({ onNotify }) {
+export function AdminPage({ onNotify, initialTab = 'schedule' }) {
   const { user, isAdmin, isInitializing } = useAuth();
+  const navigate = useNavigate();
 
-  const [activeTab, setActiveTab] = useState('schedule');
+  const [activeTab, setActiveTab] = useState(initialTab);
   const [selectedDate, setSelectedDate] = useState(getTodayDateStr());
+  const [bookingsRefreshKey, setBookingsRefreshKey] = useState(0);
+  const [pendingCount, setPendingCount] = useState(0);
+
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
 
   const [kpi, setKpi] = useState(null);
   const [isLoadingKpi, setIsLoadingKpi] = useState(true);
@@ -67,11 +75,23 @@ export function AdminPage({ onNotify }) {
     }
   }, []);
 
+  const loadPendingBadge = useCallback(async () => {
+    try {
+      const res = await api.get('/bookings/admin', {
+        params: { limit: 1 },
+      });
+      setPendingCount(Number(res.data?.data?.pendingCount || 0));
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
   useEffect(() => {
     if (!isAdmin) return;
     loadKpi();
     loadAllPitches();
-  }, [isAdmin, loadKpi, loadAllPitches]);
+    loadPendingBadge();
+  }, [isAdmin, loadKpi, loadAllPitches, loadPendingBadge]);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -95,10 +115,27 @@ export function AdminPage({ onNotify }) {
     loadKpi();
     loadSchedule();
     loadAllPitches();
+    loadPendingBadge();
+    setBookingsRefreshKey((k) => k + 1);
+  };
+
+  const handleTabSelect = (tabId) => {
+    setActiveTab(tabId);
+    if (tabId === 'bookings') {
+      navigate('/admin/bookings');
+    } else if (initialTab === 'bookings') {
+      navigate('/admin');
+    }
   };
 
   const tabs = [
-    { id: 'schedule', label: 'جدول الملاعب اليومي', shortLabel: 'الجدول', Icon: CalendarRange },
+    { id: 'schedule', label: 'جدول الساعات لكل ملعب', shortLabel: 'الجدول', Icon: CalendarRange },
+    {
+      id: 'bookings',
+      label: pendingCount > 0 ? `الحجوزات بالأيام (${pendingCount})` : 'الحجوزات بالأيام',
+      shortLabel: pendingCount > 0 ? `الحجوزات (${pendingCount})` : 'الحجوزات',
+      Icon: ClipboardList,
+    },
     { id: 'finance', label: 'السجل المالي والأرباح', shortLabel: 'المالية', Icon: BarChart3 },
     { id: 'pitches', label: 'إدارة الملاعب', shortLabel: 'الملاعب', Icon: Settings2 },
   ];
@@ -149,7 +186,7 @@ export function AdminPage({ onNotify }) {
       <div
         role="tablist"
         aria-label="أقسام لوحة الإدارة"
-        className="grid grid-cols-3 sm:inline-flex w-full sm:w-auto items-center gap-1.5 p-1.5 bg-surface border border-line rounded-2xl shadow-2xs"
+        className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto items-center gap-1.5 p-1.5 bg-surface border border-line rounded-2xl shadow-2xs"
       >
         {tabs.map((tab) => {
           const IconComp = tab.Icon;
@@ -160,7 +197,7 @@ export function AdminPage({ onNotify }) {
               type="button"
               role="tab"
               aria-selected={active}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => handleTabSelect(tab.id)}
               className={`relative inline-flex items-center justify-center gap-1.5 sm:gap-2 min-h-11 px-2.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-colors cursor-pointer ${
                 active ? 'text-white' : 'text-ink-muted hover:text-ink'
               }`}
@@ -198,6 +235,18 @@ export function AdminPage({ onNotify }) {
               onRetry={loadSchedule}
               onOpenWalkIn={setWalkInPrefill}
               onSelectBooking={setSelectedBooking}
+              onGoToBookings={() => handleTabSelect('bookings')}
+            />
+          )}
+
+          {activeTab === 'bookings' && (
+            <AdminBookingsView
+              pitches={allPitches}
+              refreshKey={bookingsRefreshKey}
+              onSelectBooking={setSelectedBooking}
+              onChanged={refreshAll}
+              onPendingCountChange={setPendingCount}
+              onNotify={onNotify}
             />
           )}
 
@@ -228,6 +277,7 @@ export function AdminPage({ onNotify }) {
 
       <BookingDetailDrawer
         booking={selectedBooking}
+        pitches={allPitches}
         onClose={() => setSelectedBooking(null)}
         onUpdated={refreshAll}
         onNotify={onNotify}

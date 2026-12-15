@@ -234,6 +234,7 @@ export async function updatePlatformSettings({ updates, actorId }) {
     'pointsPerBooking',
     'freeBookingThreshold',
     'loyaltyEnabled',
+    'cashWalletNumber',
   ];
 
   for (const key of allowed) {
@@ -257,13 +258,13 @@ export async function getSuperAdminLoyaltyOverview() {
 
   const [winners, topPlayers] = await Promise.all([
     LoyaltyReward.find()
-      .populate('user', 'name phone pointsBalance lifetimePointsEarned freeBookingsEarned')
+      .populate('user', 'name phone memberCode pointsBalance lifetimePointsEarned freeBookingsEarned')
       .populate('claimedBooking', 'bookingCode date startTimeLabel endTimeLabel')
       .populate('claimedByAdmin', 'name phone')
       .sort({ status: -1, achievedAt: -1 })
       .limit(100),
     User.find({ role: 'customer' })
-      .select('name phone pointsBalance lifetimePointsEarned freeBookingsEarned createdAt')
+      .select('name phone memberCode pointsBalance lifetimePointsEarned freeBookingsEarned createdAt')
       .sort({ pointsBalance: -1, lifetimePointsEarned: -1 })
       .limit(50),
   ]);
@@ -274,6 +275,7 @@ export async function getSuperAdminLoyaltyOverview() {
       id: u.id,
       name: u.name,
       phone: u.phone,
+      memberCode: u.memberCode || '',
       pointsBalance: balance,
       lifetimePointsEarned: u.lifetimePointsEarned || 0,
       freeBookingsEarned: u.freeBookingsEarned || 0,
@@ -300,13 +302,13 @@ export async function listSuperAdminUsers({ search, role, page = 1, limit = 30 }
   if (search) {
     const safe = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const rx = new RegExp(safe, 'i');
-    filter.$or = [{ name: rx }, { phone: rx }, { email: rx }];
+    filter.$or = [{ name: rx }, { phone: rx }, { email: rx }, { memberCode: rx }];
   }
 
   const skip = (page - 1) * limit;
   const [users, total] = await Promise.all([
     User.find(filter)
-      .select('name phone email role isVerified pointsBalance lifetimePointsEarned freeBookingsEarned createdAt')
+      .select('name phone email memberCode role isVerified pointsBalance lifetimePointsEarned freeBookingsEarned createdAt')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit),

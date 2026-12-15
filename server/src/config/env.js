@@ -135,6 +135,7 @@ if (!paymentWebhookSecret) {
 }
 
 const paymentProvider = getTrimmed('PAYMENT_PROVIDER') || 'generic_hmac';
+const cashWalletNumber = getTrimmed('CASH_WALLET_NUMBER') || '01067325586';
 const webhookToleranceSeconds = parseIntInRange(
   'WEBHOOK_TOLERANCE_SECONDS',
   getTrimmed('WEBHOOK_TOLERANCE_SECONDS'),
@@ -142,6 +143,36 @@ const webhookToleranceSeconds = parseIntInRange(
   900,
   300
 );
+
+// Cloudinary receipt storage (optional until credentials are configured)
+const cloudinaryCloudName = getTrimmed('CLOUDINARY_CLOUD_NAME');
+const cloudinaryApiKey = getTrimmed('CLOUDINARY_API_KEY');
+const cloudinaryApiSecret = getTrimmed('CLOUDINARY_API_SECRET');
+const cloudinaryReceiptsFolder =
+  getTrimmed('CLOUDINARY_RECEIPTS_FOLDER') || 'twins-club/receipts';
+const cloudinaryRetentionDays = parseIntInRange(
+  'CLOUDINARY_RETENTION_DAYS',
+  getTrimmed('CLOUDINARY_RETENTION_DAYS'),
+  1,
+  365,
+  60
+);
+const cloudinaryCleanupCronExpression =
+  getTrimmed('CLOUDINARY_CLEANUP_CRON_EXPRESSION') || '30 3 * * *';
+if (!cron.validate(cloudinaryCleanupCronExpression)) {
+  errors.push('CLOUDINARY_CLEANUP_CRON_EXPRESSION: must be a valid 5-field cron expression');
+}
+
+const providedCloudinaryCount = [
+  cloudinaryCloudName,
+  cloudinaryApiKey,
+  cloudinaryApiSecret,
+].filter(Boolean).length;
+if (providedCloudinaryCount > 0 && providedCloudinaryCount < 3) {
+  errors.push(
+    'CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET must all be set together'
+  );
+}
 
 const reminderLeadMinutes = parseIntInRange(
   'REMINDER_LEAD_MINUTES',
@@ -238,8 +269,18 @@ export const config = Object.freeze({
   }),
   payment: Object.freeze({
     provider: paymentProvider,
+    cashWalletNumber,
     webhookSecret: paymentWebhookSecret,
     webhookToleranceSeconds,
+  }),
+  cloudinary: Object.freeze({
+    enabled: Boolean(cloudinaryCloudName && cloudinaryApiKey && cloudinaryApiSecret),
+    cloudName: cloudinaryCloudName,
+    apiKey: cloudinaryApiKey,
+    apiSecret: cloudinaryApiSecret,
+    receiptsFolder: cloudinaryReceiptsFolder,
+    retentionDays: cloudinaryRetentionDays,
+    cleanupCronExpression: cloudinaryCleanupCronExpression,
   }),
   bcryptRounds,
   trustProxy,

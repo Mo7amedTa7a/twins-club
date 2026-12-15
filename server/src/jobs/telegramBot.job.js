@@ -1,0 +1,439 @@
+import { config } from '../config/env.js';
+import { Booking } from '../models/Booking.js';
+import { releaseExpiredLocks } from '../services/booking.service.js';
+import {
+  buildAdminFilterInlineKeyboard,
+  buildAdminReplyKeyboard,
+  callTelegramBotMethod,
+  escapeHtml,
+} from '../services/telegram.service.js';
+import { getClubTodayDateString } from '../utils/timeSlots.js';
+
+const TELEGRAM_TEXT_LIMIT = 3800;
+
+let pollingActive = false;
+let pollingStopRequested = false;
+let nextUpdateOffset = 0;
+
+export function isAuthorizedTelegramAdmin(chatId) {
+  if (chatId === undefined || chatId === null) return false;
+  return config.telegram.adminChatIds.includes(String(chatId));
+}
+
+function appendLinesWithinTelegramLimit(headerLines, entryBlocks, footerLines = []) {
+  const header = headerLines.join('\n');
+  const footer = footerLines.length > 0 ? `\n\n${footerLines.join('\n')}` : '';
+  const result = [header];
+  let currentLength = header.length + footer.length;
+  let included = 0;
+
+  for (const block of entryBlocks) {
+    const addition = `\n\n${block}`;
+    if (currentLength + addition.length > TELEGRAM_TEXT_LIMIT) {
+      break;
+    }
+    result.push(block);
+    currentLength += addition.length;
+    included += 1;
+  }
+
+  if (included < entryBlocks.length) {
+    result.push(
+      `\n⚠️ تم عرض ${included} من أصل ${entryBlocks.length} حجز (افتح لوحة الإدارة لعرض الباقي).`
+    );
+  }
+
+  if (footerLines.length > 0) {
+    result.push(footerLines.join('\n'));
+  }
+
+  return result.join('\n\n');
+}
+
+export function formatTelegramReviewListHtml(bookings) {
+  const list = Array.isArray(bookings) ? bookings : [];
+  if (list.length === 0) {
+    return [
+      '<b>⏳ المواعيد المحتاجة مراجعة</b>',
+      '',
+      '✅ لا توجد أي حجوزات بانتظار المراجعة حالياً.',
+    ].join('\n');
+  }
+
+  const headerLines = [
+    `<b>⏳ المواعيد المحتاجة مراجعة (${list.length})</b>`,
+    '<i>الحجوزات التالية محجوزة وتنتظر تأكيد التحويل أو المراجعة:</i>',
+  ];
+
+  const blocks = list.map((b, idx) => {
+    const statusLabel =
+      b.status === 'PENDING_ADMIN_REVIEW' ? '📥 إيصال مرفق - بانتظار التأكيد' : '⏳ معلق للدفع';
+    const pitchName = escapeHtml(b.pitch?.name || 'الملعب');
+    const code = escapeHtml(b.bookingCode);
+    const seriesTag = b.seriesCode ? ` • سلسلة <code>${escapeHtml(b.seriesCode)}</code>` : '';
+    const dateStr = escapeHtml(b.date);
+    const timeRange = `${escapeHtml(b.startTimeLabel)} - ${escapeHtml(b.endTimeLabel)}`;
+    const customer = escapeHtml(b.customerName || '—');
+    const phone = escapeHtml(b.customerPhone || '—');
+    const currency = escapeHtml(b.currency || 'EGP');
+    const deposit = Number(b.depositRequired || 0);
+    const lines = [
+      `<b>${idx + 1}. <code>${code}</code>${seriesTag}</b>`,
+      `• الحالة: ${statusLabel}`,
+      `• الملعب: ${pitchName}`,
+      `• الميعاد: ${dateStr} | ${timeRange} (${Number(b.durationHours || 1)} س)`,
+      `• العميل: ${customer} — <code>${phone}</code>`,
+      `• المطلوب تأكيده: <b>${deposit} ${currency}</b>`,
+    ];
+
+    if (b.paymentProof?.senderPhone) {
+      lines.push(`• محوّل من: <code>${escapeHtml(b.paymentProof.senderPhone)}</code>`);
+    }
+    if (b.paymentProof?.transferReference) {
+      lines.push(`• مرجع: <code>${escapeHtml(b.paymentProof.transferReference)}</code>`);
+    }
+    if (b.paymentProof?.imageUrl && /^https?:\/\//i.test(String(b.paymentProof.imageUrl))) {
+      lines.push(`• <a href="${escapeHtml(b.paymentProof.imageUrl)}">عرض صورة الإيصال</a>`);
+    }
+
+    return lines.join('\n');
+  });
+
+  return appendLinesWithinTelegramLimit(headerLines, blocks);
+}
+
+export function formatTelegramConfirmedListHtml(bookings, todayStr) {
+  const list = Array.isArray(bookings) ? bookings : [];
+  if (list.length === 0) {
+    return [
+      '<b>✅ الحجوزات المؤكدة القادمة</b>',
+      '',
+      `لا توجد حجوزات مؤكدة بدءاً من ${escapeHtml(todayStr || 'اليوم')}.`,
+    ].join('\n');
+  }
+
+  const headerLines = [
+    `<b>✅ الحجوزات المؤكدة القادمة (${list.length})</b>`,
+    `<i>بداية من تاريخ ${escapeHtml(todayStr || '')}:</i>`,
+  ];
+
+  const blocks = list.map((b, idx) => {
+    const pitchName = escapeHtml(b.pitch?.name || 'الملعب');
+    const code = escapeHtml(b.bookingCode);
+    const seriesTag = b.seriesCode ? ` • سلسلة <code>${escapeHtml(b.seriesCode)}</code>` : '';
+    const dateStr = escapeHtml(b.date);
+    const timeRange = `${escapeHtml(b.startTimeLabel)} - ${escapeHtml(b.endTimeLabel)}`;
+    const customer = escapeHtml(b.customerName || '—');
+    const phone = escapeHtml(b.customerPhone || '—');
+    const currency = escapeHtml(b.currency || 'EGP');
+    const remaining = Number(b.remainingOnSite || 0);
+    const paid = Number(b.amountPaid || 0);
+
+    return [
+      `<b>${idx + 1}. <code>${code}</code>${seriesTag}</b>`,
+      `• الملعب: ${pitchName}`,
+      `• الميعاد: ${dateStr} | ${timeRange} (${Number(b.durationHours || 1)} س)`,
+      `• العميل: ${customer} — <code>${phone}</code>`,
+      `• مدفوع: ${paid} ${currency} | متبقي بالملعب: <b>${remaining} ${currency}</b>`,
+    ].join('\n');
+  });
+
+  return appendLinesWithinTelegramLimit(headerLines, blocks);
+}
+
+export function formatTelegramTodayListHtml(bookings, todayStr) {
+  const list = Array.isArray(bookings) ? bookings : [];
+  const confirmedCount = list.filter((b) => b.status === 'CONFIRMED').length;
+  const reviewCount = list.filter((b) => b.status !== 'CONFIRMED').length;
+
+  if (list.length === 0) {
+    return [
+      `<b>📅 جدول اليوم (${escapeHtml(todayStr)})</b>`,
+      '',
+      'لا توجد حجوزات مؤكدة أو منتظرة للمراجعة اليوم.',
+    ].join('\n');
+  }
+
+  const headerLines = [
+    `<b>📅 جدول اليوم (${escapeHtml(todayStr)})</b>`,
+    `• مؤكدة: <b>${confirmedCount}</b> | تحتاج مراجعة: <b>${reviewCount}</b>`,
+  ];
+
+  const blocks = list.map((b, idx) => {
+    const badge = b.status === 'CONFIRMED' ? '✅ مؤكد' : '⏳ مراجعة';
+    const pitchName = escapeHtml(b.pitch?.name || 'الملعب');
+    const code = escapeHtml(b.bookingCode);
+    const timeRange = `${escapeHtml(b.startTimeLabel)} - ${escapeHtml(b.endTimeLabel)}`;
+    const customer = escapeHtml(b.customerName || '—');
+    const phone = escapeHtml(b.customerPhone || '—');
+
+    return `${idx + 1}. <b>${badge}</b> | ${pitchName}\n• <code>${code}</code> | ${timeRange}\n• ${customer} (<code>${phone}</code>)`;
+  });
+
+  return appendLinesWithinTelegramLimit(headerLines, blocks);
+}
+
+export function resolveTelegramFilterAction(textOrData) {
+  const raw = String(textOrData || '').trim();
+  const normalized = raw.toLowerCase();
+
+  if (
+    raw === 'filter:review' ||
+    normalized === '/review' ||
+    normalized.startsWith('/review@') ||
+    raw.includes('مراجعة')
+  ) {
+    return 'review';
+  }
+
+  if (
+    raw === 'filter:confirmed' ||
+    normalized === '/confirmed' ||
+    normalized.startsWith('/confirmed@') ||
+    raw.includes('المؤكدة')
+  ) {
+    return 'confirmed';
+  }
+
+  if (
+    raw === 'filter:today' ||
+    normalized === '/today' ||
+    normalized.startsWith('/today@') ||
+    raw.includes('جدول اليوم')
+  ) {
+    return 'today';
+  }
+
+  if (
+    normalized === '/start' ||
+    normalized.startsWith('/start@') ||
+    normalized === '/menu' ||
+    normalized.startsWith('/menu@') ||
+    raw === 'القائمة'
+  ) {
+    return 'menu';
+  }
+
+  return null;
+}
+
+async function queryAndRenderFilterView(action) {
+  const todayStr = getClubTodayDateString(config.booking.timezone);
+
+  if (action === 'review') {
+    await releaseExpiredLocks();
+    const bookings = await Booking.find({
+      status: { $in: ['PENDING_ADMIN_REVIEW', 'PENDING_PAYMENT'] },
+    })
+      .populate('pitch', 'name type')
+      .sort({ startTime: 1 })
+      .limit(20)
+      .lean();
+
+    return {
+      html: formatTelegramReviewListHtml(bookings),
+      count: bookings.length,
+    };
+  }
+
+  if (action === 'confirmed') {
+    const bookings = await Booking.find({
+      status: 'CONFIRMED',
+      date: { $gte: todayStr },
+    })
+      .populate('pitch', 'name type')
+      .sort({ date: 1, startTime: 1 })
+      .limit(25)
+      .lean();
+
+    return {
+      html: formatTelegramConfirmedListHtml(bookings, todayStr),
+      count: bookings.length,
+    };
+  }
+
+  if (action === 'today') {
+    await releaseExpiredLocks();
+    const bookings = await Booking.find({
+      date: todayStr,
+      status: { $in: ['CONFIRMED', 'PENDING_ADMIN_REVIEW', 'PENDING_PAYMENT'] },
+    })
+      .populate('pitch', 'name type')
+      .sort({ startTime: 1 })
+      .limit(30)
+      .lean();
+
+    return {
+      html: formatTelegramTodayListHtml(bookings, todayStr),
+      count: bookings.length,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Processes a single Telegram update (command message or inline callback button).
+ * Strictly enforces admin chat authorization before querying or returning bookings.
+ */
+export async function handleTelegramUpdate(update) {
+  if (!update || typeof update !== 'object') {
+    return { handled: false, reason: 'empty_update' };
+  }
+
+  const callback = update.callback_query || null;
+  const message = update.message || null;
+
+  const chatId = callback
+    ? callback.message?.chat?.id ?? callback.from?.id
+    : message?.chat?.id ?? message?.from?.id;
+
+  if (chatId === undefined || chatId === null) {
+    return { handled: false, reason: 'missing_chat_id' };
+  }
+
+  if (!isAuthorizedTelegramAdmin(chatId)) {
+    if (callback?.id) {
+      await callTelegramBotMethod('answerCallbackQuery', {
+        callback_query_id: callback.id,
+        text: 'غير مصرح لك بعرض حجوزات النادي.',
+        show_alert: true,
+      }).catch(() => {});
+    } else if (message?.text) {
+      await callTelegramBotMethod('sendMessage', {
+        chat_id: chatId,
+        text: '⛔ عذراً، هذا البوت مخصص لإدارة Twins Club فقط.',
+      }).catch(() => {});
+    }
+    return { handled: false, authorized: false, action: 'unauthorized', chatId: String(chatId) };
+  }
+
+  if (callback?.id) {
+    await callTelegramBotMethod('answerCallbackQuery', {
+      callback_query_id: callback.id,
+    }).catch(() => {});
+  }
+
+  const input = callback ? callback.data : message?.text;
+  const action = resolveTelegramFilterAction(input);
+
+  if (!action) {
+    return { handled: false, authorized: true, action: null, chatId: String(chatId) };
+  }
+
+  if (action === 'menu') {
+    const html = [
+      '<b>🏟️ لوحة تحكم بوت Twins Club</b>',
+      '',
+      'اختر الفلتر المطلوب من الأزرار بالأسفل أو استخدم الأوامر:',
+      '• /review — ⏳ المواعيد المحتاجة مراجعة',
+      '• /confirmed — ✅ الحجوزات المؤكدة القادمة',
+      '• /today — 📅 جدول اليوم',
+    ].join('\n');
+
+    await callTelegramBotMethod('sendMessage', {
+      chat_id: chatId,
+      text: html,
+      parse_mode: 'HTML',
+      disable_web_page_preview: true,
+      reply_markup: buildAdminReplyKeyboard(),
+    });
+
+    return { handled: true, authorized: true, action: 'menu', chatId: String(chatId) };
+  }
+
+  const rendered = await queryAndRenderFilterView(action);
+  if (!rendered) {
+    return { handled: false, authorized: true, action, chatId: String(chatId) };
+  }
+
+  await callTelegramBotMethod('sendMessage', {
+    chat_id: chatId,
+    text: rendered.html,
+    parse_mode: 'HTML',
+    disable_web_page_preview: true,
+    reply_markup: buildAdminFilterInlineKeyboard(),
+  });
+
+  return {
+    handled: true,
+    authorized: true,
+    action,
+    count: rendered.count,
+    chatId: String(chatId),
+  };
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function registerBotCommands() {
+  try {
+    await callTelegramBotMethod('setMyCommands', {
+      commands: [
+        { command: 'review', description: 'المواعيد المحتاجة مراجعة' },
+        { command: 'confirmed', description: 'الحجوزات المؤكدة القادمة' },
+        { command: 'today', description: 'جدول حجوزات اليوم' },
+        { command: 'menu', description: 'إظهار أزرار الفلترة' },
+      ],
+    });
+  } catch (err) {
+    console.error('Telegram setMyCommands warning:', err?.message || err);
+  }
+}
+
+async function runTelegramPollingLoop() {
+  while (!pollingStopRequested) {
+    try {
+      const response = await callTelegramBotMethod(
+        'getUpdates',
+        {
+          offset: nextUpdateOffset,
+          timeout: 15,
+          allowed_updates: ['message', 'callback_query'],
+        },
+        35000
+      );
+
+      if (pollingStopRequested) break;
+
+      const updates = Array.isArray(response?.result) ? response.result : [];
+      for (const update of updates) {
+        if (typeof update?.update_id === 'number') {
+          nextUpdateOffset = Math.max(nextUpdateOffset, update.update_id + 1);
+        }
+        await handleTelegramUpdate(update).catch((err) => {
+          console.error('Telegram update handler error:', err?.message || err);
+        });
+      }
+    } catch (err) {
+      if (pollingStopRequested) break;
+      const msg = String(err?.message || 'Polling failed');
+      const isTransientTimeout = msg.toLowerCase().includes('timed out');
+      if (!isTransientTimeout) {
+        console.error('Telegram polling error:', msg);
+      }
+      await sleep(msg.toLowerCase().includes('conflict') ? 10000 : isTransientTimeout ? 1000 : 4000);
+    }
+  }
+
+  pollingActive = false;
+}
+
+export function startTelegramBotPolling() {
+  if (config.isTest || pollingActive) return;
+
+  pollingStopRequested = false;
+  pollingActive = true;
+
+  registerBotCommands().catch(() => {});
+  runTelegramPollingLoop().catch((err) => {
+    pollingActive = false;
+    console.error('Telegram polling loop crashed:', err?.message || err);
+  });
+}
+
+export function stopTelegramBotPolling() {
+  pollingStopRequested = true;
+}

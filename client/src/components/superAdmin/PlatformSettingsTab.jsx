@@ -11,6 +11,7 @@ export function PlatformSettingsTab({ settings, onSaved, onNotify }) {
   const [pointsPerBooking, setPointsPerBooking] = useState('50');
   const [freeBookingThreshold, setFreeBookingThreshold] = useState('5000');
   const [loyaltyEnabled, setLoyaltyEnabled] = useState(true);
+  const [cashWalletNumber, setCashWalletNumber] = useState('01067325586');
   const [samplePrice, setSamplePrice] = useState('350');
   const [isSaving, setIsSaving] = useState(false);
 
@@ -22,6 +23,7 @@ export function PlatformSettingsTab({ settings, onSaved, onNotify }) {
     setPointsPerBooking(String(settings.pointsPerBooking ?? 50));
     setFreeBookingThreshold(String(settings.freeBookingThreshold ?? 5000));
     setLoyaltyEnabled(Boolean(settings.loyaltyEnabled));
+    setCashWalletNumber(settings.cashWalletNumber || '01067325586');
   }, [settings]);
 
   const simulation = useMemo(() => {
@@ -75,6 +77,12 @@ export function PlatformSettingsTab({ settings, onSaved, onNotify }) {
       return;
     }
 
+    const cleanWallet = cashWalletNumber.trim().replace(/[\s-]+/g, '');
+    if (!/^\+?[0-9]{8,15}$/.test(cleanWallet)) {
+      onNotify?.({ type: 'error', message: 'رقم الكاش غير صحيح (8 إلى 15 رقماً).' });
+      return;
+    }
+
     setIsSaving(true);
     try {
       await api.patch('/super-admin/settings', {
@@ -84,6 +92,7 @@ export function PlatformSettingsTab({ settings, onSaved, onNotify }) {
         pointsPerBooking: ptsNum,
         freeBookingThreshold: threshNum,
         loyaltyEnabled,
+        cashWalletNumber: cleanWallet,
       });
       onNotify?.({
         type: 'success',
@@ -200,7 +209,7 @@ export function PlatformSettingsTab({ settings, onSaved, onNotify }) {
               <div>
                 <h2 className="text-base font-extrabold text-ink">إعدادات نظام النقاط والمكافآت</h2>
                 <p className="text-xs text-ink-muted">
-                  تُضاف النقاط تلقائياً للمستخدمين المسجّلين فقط عند تأكيد كل حجز.
+                  تُضاف النقاط تلقائياً للمستخدمين المسجّلين عن كل ساعة لعب مؤكدة (مثلاً ساعتان = ضعف النقاط).
                 </p>
               </div>
             </div>
@@ -219,7 +228,7 @@ export function PlatformSettingsTab({ settings, onSaved, onNotify }) {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor="pts-booking" className="block text-xs font-bold text-ink mb-1.5">
-                عدد النقاط لكل حجز مؤكد
+                عدد النقاط لكل ساعة لعب مؤكدة
               </label>
               <input
                 id="pts-booking"
@@ -244,6 +253,21 @@ export function PlatformSettingsTab({ settings, onSaved, onNotify }) {
                 value={freeBookingThreshold}
                 onChange={(e) => setFreeBookingThreshold(e.target.value)}
                 className="w-full min-h-11 px-3 rounded-xl border border-line bg-surface text-sm font-bold"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label htmlFor="cash-wallet" className="block text-xs font-bold text-ink mb-1.5">
+                رقم الكاش الظاهر للاعبين عند الحجز (لتحويل العربون)
+              </label>
+              <input
+                id="cash-wallet"
+                type="tel"
+                dir="ltr"
+                value={cashWalletNumber}
+                onChange={(e) => setCashWalletNumber(e.target.value)}
+                placeholder="01067325586"
+                className="w-full min-h-11 px-3 text-right rounded-xl border border-line bg-surface text-sm font-bold"
               />
             </div>
           </div>
@@ -307,7 +331,7 @@ export function PlatformSettingsTab({ settings, onSaved, onNotify }) {
             {loyaltyEnabled && simulation.bookingsForFree > 0 ? (
               <>
                 اللاعب المسجّل يحتاج{' '}
-                <strong className="text-brand-800">{simulation.bookingsForFree} حجزاً مؤكداً</strong>{' '}
+                <strong className="text-brand-800">{simulation.bookingsForFree} ساعة لعب مؤكدة</strong>{' '}
                 لجمع <strong>{freeBookingThreshold} نقطة</strong> والحصول تلقائياً على قسيمة حجز مجاني.
               </>
             ) : (

@@ -4,9 +4,11 @@ import { AppShell } from './components/layout/AppShell.jsx';
 import { Skeleton } from './components/ui/Skeleton.jsx';
 import { Toast } from './components/ui/Toast.jsx';
 import { BookingPage } from './pages/BookingPage.jsx';
+import { CashPaymentPage } from './pages/CashPaymentPage.jsx';
 import { LandingPage } from './pages/LandingPage.jsx';
 import { LoginPage } from './pages/LoginPage.jsx';
 import { LookupPage } from './pages/LookupPage.jsx';
+import { ProfilePage } from './pages/ProfilePage.jsx';
 
 const AdminPage = lazy(() =>
   import('./pages/AdminPage.jsx').then((m) => ({ default: m.AdminPage }))
@@ -45,9 +47,15 @@ export default function App() {
         <Routes>
           <Route path="/" element={<LandingPage />} />
           <Route path="/book" element={<BookingPage onNotify={notify} />} />
+          <Route path="/pay/:code" element={<CashPaymentPage onNotify={notify} />} />
           <Route path="/lookup" element={<LookupPage onNotify={notify} />} />
+          <Route path="/profile" element={<ProfilePage onNotify={notify} />} />
           <Route path="/login" element={<LoginPage onNotify={notify} />} />
-          <Route path="/admin" element={<AdminPage onNotify={notify} />} />
+          <Route path="/admin" element={<AdminPage initialTab="schedule" onNotify={notify} />} />
+          <Route
+            path="/admin/bookings"
+            element={<AdminPage initialTab="bookings" onNotify={notify} />}
+          />
           <Route path="/super-admin" element={<SuperAdminPage onNotify={notify} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

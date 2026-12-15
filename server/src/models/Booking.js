@@ -1,12 +1,15 @@
 import mongoose from 'mongoose';
 
 export const BOOKING_STATUSES = Object.freeze([
+  'DRAFT_LOCKED',
+  'PENDING_ADMIN_REVIEW',
   'PENDING_PAYMENT',
   'CONFIRMED',
   'COMPLETED',
   'CANCELLED',
   'NO_SHOW',
   'EXPIRED',
+  'REJECTED',
 ]);
 
 export const BOOKING_SOURCES = Object.freeze([
@@ -14,6 +17,22 @@ export const BOOKING_SOURCES = Object.freeze([
   'ADMIN_WALK_IN',
   'PHONE',
 ]);
+
+const paymentProofSchema = new mongoose.Schema(
+  {
+    imageUrl: { type: String, trim: true, maxlength: 1000 },
+    cloudinaryPublicId: { type: String, trim: true, maxlength: 255 },
+    imageDataUrl: { type: String }, // Legacy / fallback only when Cloudinary env vars are unset
+    mimeType: { type: String, trim: true, maxlength: 40 },
+    fileName: { type: String, trim: true, maxlength: 120 },
+    senderPhone: { type: String, trim: true, maxlength: 20 },
+    transferReference: { type: String, trim: true, maxlength: 80 },
+    cashNumberUsed: { type: String, trim: true, maxlength: 30 },
+    submittedAt: { type: Date },
+    purgedAt: { type: Date },
+  },
+  { _id: false }
+);
 
 const slotBreakdownItemSchema = new mongoose.Schema(
   {
@@ -54,14 +73,24 @@ const bookingSchema = new mongoose.Schema(
     },
     customerName: {
       type: String,
-      required: [true, 'Customer name is required'],
+      required: [
+        function requireCustomerName() {
+          return this.status !== 'DRAFT_LOCKED' && this.status !== 'EXPIRED';
+        },
+        'Customer name is required',
+      ],
       trim: true,
       minlength: [2, 'Customer name must be at least 2 characters'],
       maxlength: [60, 'Customer name must be at most 60 characters'],
     },
     customerPhone: {
       type: String,
-      required: [true, 'Customer phone is required'],
+      required: [
+        function requireCustomerPhone() {
+          return this.status !== 'DRAFT_LOCKED' && this.status !== 'EXPIRED';
+        },
+        'Customer phone is required',
+      ],
       trim: true,
       index: true,
     },
@@ -194,6 +223,13 @@ const bookingSchema = new mongoose.Schema(
     lockExpiresAt: {
       type: Date,
     },
+    draftTokenHash: {
+      type: String,
+      select: false,
+    },
+    paymentProof: {
+      type: paymentProofSchema,
+    },
     // Hashed requester IP for anti-slot-hoarding limits without exposing raw IP addresses
     clientIpHash: {
       type: String,
@@ -278,6 +314,7 @@ const bookingSchema = new mongoose.Schema(
         delete ret._id;
         delete ret.__v;
         delete ret.clientIpHash;
+        delete ret.draftTokenHash;
         return ret;
       },
     },
@@ -291,5 +328,6 @@ bookingSchema.index({ status: 1, startTime: 1, reminderSent: 1 });
 bookingSchema.index({ customerPhone: 1, status: 1 });
 bookingSchema.index({ clientIpHash: 1, status: 1 });
 bookingSchema.index({ seriesCode: 1, startTime: 1 });
+bookingSchema.index({ 'paymentProof.submittedAt': 1, 'paymentProof.purgedAt': 1 });
 
 export const Booking = mongoose.model('Booking', bookingSchema);

@@ -56,3 +56,22 @@ export const loginValidator = [
     .isLength({ min: 1, max: 72 })
     .withMessage('Password is required'),
 ];
+
+export const updateMeValidator = [
+  body('name')
+    .optional()
+    .isString()
+    .withMessage('Name must be a string')
+    .trim()
+    .isLength({ min: 2, max: 60 })
+    .withMessage('Name must be between 2 and 60 characters'),
+
+  body('email')
+    .optional({ values: 'falsy' })
+    .isString()
+    .withMessage('Email must be a string')
+    .trim()
+    .isEmail()
+    .withMessage('Email must be valid')
+    .normalizeEmail({ gmail_remove_dots: false }),
+];
