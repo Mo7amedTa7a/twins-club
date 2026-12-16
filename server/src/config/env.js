@@ -91,7 +91,7 @@ const trustProxy = parseIntInRange(
   getTrimmed('TRUST_PROXY'),
   0,
   10,
-  0
+  process.env.VERCEL ? 1 : 0
 );
 
 // Booking & club defaults (optional)
@@ -258,9 +258,13 @@ if (!rawChatIds) {
 }
 
 if (errors.length > 0) {
+  const detail = errors.join('; ');
   console.error('Environment configuration validation failed:');
   for (const err of errors) {
     console.error(`  - ${err}`);
+  }
+  if (process.env.VERCEL) {
+    throw new Error(`Environment configuration validation failed: ${detail}`);
   }
   process.exit(1);
 }

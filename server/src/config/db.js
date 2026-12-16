@@ -33,7 +33,7 @@ export async function connectDB() {
 
   pendingConnectPromise = (async () => {
     const conn = await mongoose.connect(config.mongoUri, {
-      serverSelectionTimeoutMS: 10000,
+      serverSelectionTimeoutMS: process.env.VERCEL ? 5000 : 10000,
       maxPoolSize: 10,
     });
 

@@ -55,6 +55,14 @@ app.use(express.urlencoded({ extended: false, limit: '10kb' }));
 app.use(cookieParser());
 app.use(mongoSanitize());
 
+app.get('/', (_req, res) => {
+  res.status(200).json({
+    status: 'ok',
+    service: 'Twins Club API',
+    health: '/api/health',
+  });
+});
+
 app.use('/api', globalLimiter);
 app.use('/api', routes);
 
