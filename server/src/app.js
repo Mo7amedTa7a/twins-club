@@ -1,14 +1,20 @@
+import dns from 'node:dns';
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
 import mongoSanitize from 'express-mongo-sanitize';
 import cookieParser from 'cookie-parser';
 import { config } from './config/env.js';
+import { connectDB } from './config/db.js';
 import { AppError } from './utils/AppError.js';
 import { globalLimiter } from './middlewares/rateLimiters.js';
 import { notFound } from './middlewares/notFound.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import routes from './routes/index.js';
+
+if (process.env.VERCEL) {
+  dns.setDefaultResultOrder('ipv4first');
+}
 
 export const app = express();
 
@@ -63,8 +69,29 @@ app.get('/', (_req, res) => {
   });
 });
 
+if (process.env.VERCEL) {
+  app.use(async (req, res, next) => {
+    if (!req.path.startsWith('/api')) return next();
+    try {
+      await connectDB();
+      return next();
+    } catch (err) {
+      console.error('Serverless database connection error:', err?.message || err);
+      return res.status(503).json({
+        status: 'error',
+        stage: 'database',
+        message: `Database connection failed: ${
+          err?.message || 'Check MONGO_URI and Atlas Network Access (0.0.0.0/0)'
+        }`,
+      });
+    }
+  });
+}
+
 app.use('/api', globalLimiter);
 app.use('/api', routes);
 
 app.use(notFound);
 app.use(errorHandler);
+
+export default app;
