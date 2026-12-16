@@ -7,6 +7,10 @@ import { User } from '../models/User.js';
 import { AppError } from '../utils/AppError.js';
 import { roundMoney } from '../utils/pricing.js';
 import { getClubTodayDateString, parseDateString } from '../utils/timeSlots.js';
+import {
+  invalidateTelegramRecipientsCache,
+  sendTelegramTestAlertToChat,
+} from './telegram.service.js';
 
 function buildDateFilter(from, to) {
   if (!from && !to) return {};
@@ -339,4 +343,107 @@ export async function updateUserRoleBySuperAdmin({ targetUserId, role, actorId }
   user.role = role;
   await user.save();
   return user;
+}
+
+export async function addTelegramRecipient({
+  chatId,
+  name,
+  roleLabel,
+  sendWelcome = true,
+  actorId,
+}) {
+  const normalizedChatId = String(chatId).trim();
+  if (config.telegram.adminChatIds.includes(normalizedChatId)) {
+    throw new AppError(
+      'This Chat ID is already active as a primary admin in environment configuration',
+      409
+    );
+  }
+
+  const settings = await getPlatformSettings();
+  const exists = (settings.telegramRecipients || []).some(
+    (r) => String(r.chatId) === normalizedChatId
+  );
+  if (exists) {
+    throw new AppError('This Telegram Chat ID is already registered in recipients list', 409);
+  }
+
+  settings.telegramRecipients.push({
+    chatId: normalizedChatId,
+    name: name.trim(),
+    roleLabel: roleLabel?.trim() || 'صاحب الملعب / إدارة',
+    isActive: true,
+    addedAt: new Date(),
+  });
+  settings.updatedBy = actorId;
+  await settings.save();
+  invalidateTelegramRecipientsCache();
+
+  let welcomeDelivery = null;
+  if (sendWelcome) {
+    welcomeDelivery = await sendTelegramTestAlertToChat({
+      chatId: normalizedChatId,
+      name: name.trim(),
+    }).catch((err) => ({ ok: false, reason: err?.message || 'Delivery failed' }));
+  }
+
+  return { settings, welcomeDelivery };
+}
+
+export async function updateTelegramRecipient({ chatId, updates, actorId }) {
+  const normalizedChatId = String(chatId).trim();
+  const settings = await getPlatformSettings();
+  const entry = (settings.telegramRecipients || []).find(
+    (r) => String(r.chatId) === normalizedChatId
+  );
+  if (!entry) {
+    throw new AppError('Telegram recipient not found', 404);
+  }
+
+  if (updates.name !== undefined) entry.name = updates.name.trim();
+  if (updates.roleLabel !== undefined) {
+    entry.roleLabel = updates.roleLabel?.trim() || 'صاحب الملعب / إدارة';
+  }
+  if (updates.isActive !== undefined) entry.isActive = Boolean(updates.isActive);
+
+  settings.updatedBy = actorId;
+  await settings.save();
+  invalidateTelegramRecipientsCache();
+  return settings;
+}
+
+export async function removeTelegramRecipient({ chatId, actorId }) {
+  const normalizedChatId = String(chatId).trim();
+  const settings = await getPlatformSettings();
+  const beforeLen = (settings.telegramRecipients || []).length;
+  settings.telegramRecipients = (settings.telegramRecipients || []).filter(
+    (r) => String(r.chatId) !== normalizedChatId
+  );
+
+  if (settings.telegramRecipients.length === beforeLen) {
+    throw new AppError('Telegram recipient not found', 404);
+  }
+
+  settings.updatedBy = actorId;
+  await settings.save();
+  invalidateTelegramRecipientsCache();
+  return settings;
+}
+
+export async function testTelegramRecipient({ chatId }) {
+  const normalizedChatId = String(chatId).trim();
+  const settings = await getPlatformSettings();
+  const entry = (settings.telegramRecipients || []).find(
+    (r) => String(r.chatId) === normalizedChatId
+  );
+  const isPrimaryEnv = config.telegram.adminChatIds.includes(normalizedChatId);
+
+  if (!entry && !isPrimaryEnv) {
+    throw new AppError('Telegram recipient not found', 404);
+  }
+
+  return sendTelegramTestAlertToChat({
+    chatId: normalizedChatId,
+    name: entry?.name || 'المسؤول الرئيسي',
+  });
 }

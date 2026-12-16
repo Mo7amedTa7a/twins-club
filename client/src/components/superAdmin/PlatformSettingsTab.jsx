@@ -3,6 +3,7 @@ import { Award, Calculator, Coins, Save } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { formatMoney, roundMoney } from '../../utils/bookingPricing.js';
 import { Button } from '../ui/Button.jsx';
+import { TelegramRecipientsCard } from './TelegramRecipientsCard.jsx';
 
 export function PlatformSettingsTab({ settings, onSaved, onNotify }) {
   const [platformFeeType, setPlatformFeeType] = useState('FIXED');
@@ -110,6 +111,7 @@ export function PlatformSettingsTab({ settings, onSaved, onNotify }) {
   };
 
   return (
+    <div className="space-y-6">
     <form onSubmit={handleSave} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       <div className="lg:col-span-7 space-y-5">
         {/* Platform Fee / Commission Card */}
@@ -341,5 +343,8 @@ export function PlatformSettingsTab({ settings, onSaved, onNotify }) {
         </div>
       </aside>
     </form>
+
+    <TelegramRecipientsCard onNotify={onNotify} onChanged={onSaved} />
+    </div>
   );
 }

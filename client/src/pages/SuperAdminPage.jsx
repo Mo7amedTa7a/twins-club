@@ -88,7 +88,7 @@ export function SuperAdminPage({ onNotify }) {
 
   const tabs = [
     { id: 'analytics', label: 'تحليلات المنصة وأرباحك', shortLabel: 'التحليلات', Icon: BarChart3 },
-    { id: 'settings', label: 'الرسوم والنقاط', shortLabel: 'الرسوم والنقاط', Icon: SlidersHorizontal },
+    { id: 'settings', label: 'الرسوم والنقاط والتليجرام', shortLabel: 'الإعدادات', Icon: SlidersHorizontal },
     {
       id: 'loyalty',
       label: `الفائزون والنقاط${pendingWinners > 0 ? ` (${pendingWinners})` : ''}`,

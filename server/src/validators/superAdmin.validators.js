@@ -82,3 +82,62 @@ export const updateUserRoleValidator = [
     .isIn(['customer', 'staff', 'admin', 'super_admin'])
     .withMessage('Invalid role'),
 ];
+
+export const telegramRecipientChatParamValidator = [
+  param('chatId')
+    .isString()
+    .trim()
+    .matches(/^-?\d{5,20}$/)
+    .withMessage('Invalid Telegram Chat ID'),
+];
+
+export const addTelegramRecipientValidator = [
+  body('chatId')
+    .isString()
+    .withMessage('Chat ID must be a string')
+    .trim()
+    .matches(/^-?\d{5,20}$/)
+    .withMessage('Chat ID must be a valid Telegram numeric ID (5 to 20 digits)'),
+
+  body('name')
+    .isString()
+    .withMessage('Name must be a string')
+    .trim()
+    .isLength({ min: 2, max: 60 })
+    .withMessage('Name must be between 2 and 60 characters'),
+
+  body('roleLabel')
+    .optional({ values: 'falsy' })
+    .isString()
+    .trim()
+    .isLength({ max: 40 })
+    .withMessage('Role label cannot exceed 40 characters'),
+
+  body('sendWelcome')
+    .optional()
+    .isBoolean()
+    .toBoolean(),
+];
+
+export const updateTelegramRecipientValidator = [
+  ...telegramRecipientChatParamValidator,
+
+  body('name')
+    .optional()
+    .isString()
+    .trim()
+    .isLength({ min: 2, max: 60 })
+    .withMessage('Name must be between 2 and 60 characters'),
+
+  body('roleLabel')
+    .optional({ values: 'falsy' })
+    .isString()
+    .trim()
+    .isLength({ max: 40 })
+    .withMessage('Role label cannot exceed 40 characters'),
+
+  body('isActive')
+    .optional()
+    .isBoolean()
+    .toBoolean(),
+];

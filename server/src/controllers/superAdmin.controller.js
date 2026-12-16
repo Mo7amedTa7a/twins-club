@@ -1,4 +1,5 @@
 import { matchedData } from 'express-validator';
+import { config } from '../config/env.js';
 import { getPlatformSettings } from '../models/PlatformSettings.js';
 import {
   adjustUserPoints,
@@ -6,10 +7,14 @@ import {
   markRewardClaimedBySuperAdmin,
 } from '../services/loyalty.service.js';
 import {
+  addTelegramRecipient,
   getSuperAdminAnalytics,
   getSuperAdminLoyaltyOverview,
   listSuperAdminUsers,
+  removeTelegramRecipient,
+  testTelegramRecipient,
   updatePlatformSettings,
+  updateTelegramRecipient,
   updateUserRoleBySuperAdmin,
 } from '../services/superAdmin.service.js';
 import { AppError } from '../utils/AppError.js';
@@ -55,7 +60,10 @@ export const getSettings = catchAsync(async (_req, res) => {
   const settings = await getPlatformSettings();
   res.status(200).json({
     status: 'success',
-    data: { settings },
+    data: {
+      settings,
+      envAdminChatIds: config.telegram.adminChatIds,
+    },
   });
 });
 
@@ -139,5 +147,74 @@ export const patchUserRole = catchAsync(async (req, res) => {
   res.status(200).json({
     status: 'success',
     data: { user },
+  });
+});
+
+export const postTelegramRecipient = catchAsync(async (req, res) => {
+  const bodyData = matchedData(req, { locations: ['body'], includeOptionals: false });
+  const result = await addTelegramRecipient({
+    chatId: bodyData.chatId,
+    name: bodyData.name,
+    roleLabel: bodyData.roleLabel,
+    sendWelcome: bodyData.sendWelcome !== false,
+    actorId: req.user.id,
+  });
+
+  res.status(201).json({
+    status: 'success',
+    data: {
+      settings: result.settings,
+      envAdminChatIds: config.telegram.adminChatIds,
+      welcomeDelivery: result.welcomeDelivery,
+    },
+  });
+});
+
+export const patchTelegramRecipient = catchAsync(async (req, res, next) => {
+  const { chatId } = matchedData(req, { locations: ['params'] });
+  const updates = matchedData(req, { locations: ['body'], includeOptionals: false });
+
+  if (Object.keys(updates).length === 0) {
+    return next(new AppError('At least one field must be provided to update', 400));
+  }
+
+  const settings = await updateTelegramRecipient({
+    chatId,
+    updates,
+    actorId: req.user.id,
+  });
+
+  res.status(200).json({
+    status: 'success',
+    data: {
+      settings,
+      envAdminChatIds: config.telegram.adminChatIds,
+    },
+  });
+});
+
+export const deleteTelegramRecipient = catchAsync(async (req, res) => {
+  const { chatId } = matchedData(req, { locations: ['params'] });
+  const settings = await removeTelegramRecipient({
+    chatId,
+    actorId: req.user.id,
+  });
+
+  res.status(200).json({
+    status: 'success',
+    data: {
+      settings,
+      envAdminChatIds: config.telegram.adminChatIds,
+    },
+  });
+});
+
+export const postTestTelegramRecipient = catchAsync(async (req, res) => {
+  const { chatId } = matchedData(req, { locations: ['params'] });
+  const delivery = await testTelegramRecipient({ chatId });
+
+  res.status(200).json({
+    status: 'success',
+    data: { delivery },
   });
 });

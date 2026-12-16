@@ -1,9 +1,58 @@
 import crypto from 'node:crypto';
 import https from 'node:https';
+import mongoose from 'mongoose';
 import { config } from '../config/env.js';
+import { PlatformSettings } from '../models/PlatformSettings.js';
 
 let customTransport = null;
 let customBotMethodTransport = null;
+let cachedDbRecipientIds = null;
+let cachedDbRecipientsAt = 0;
+const RECIPIENTS_CACHE_TTL_MS = 15000;
+
+export function invalidateTelegramRecipientsCache() {
+  cachedDbRecipientIds = null;
+  cachedDbRecipientsAt = 0;
+}
+
+export async function getActiveTelegramRecipientChatIds() {
+  const envIds = Array.isArray(config.telegram.adminChatIds)
+    ? config.telegram.adminChatIds.map((id) => String(id))
+    : [];
+
+  if (mongoose.connection.readyState !== 1) {
+    return envIds;
+  }
+
+  const now = Date.now();
+  if (!cachedDbRecipientIds || now - cachedDbRecipientsAt > RECIPIENTS_CACHE_TTL_MS) {
+    try {
+      const doc = await PlatformSettings.findOne({ key: 'GLOBAL' })
+        .select('telegramRecipients')
+        .lean();
+      cachedDbRecipientIds = Array.isArray(doc?.telegramRecipients)
+        ? doc.telegramRecipients
+            .filter((r) => r && r.isActive !== false && /^-?\d{5,20}$/.test(String(r.chatId)))
+            .map((r) => String(r.chatId))
+        : [];
+      cachedDbRecipientsAt = now;
+    } catch {
+      return envIds;
+    }
+  }
+
+  return [...new Set([...envIds, ...cachedDbRecipientIds])];
+}
+
+export async function isAuthorizedTelegramChatId(chatId) {
+  if (chatId === undefined || chatId === null) return false;
+  const normalized = String(chatId);
+  if (config.telegram.adminChatIds.includes(normalized)) {
+    return true;
+  }
+  const activeIds = await getActiveTelegramRecipientChatIds();
+  return activeIds.includes(normalized);
+}
 
 /**
  * Escapes HTML special characters for Telegram parse_mode: "HTML" safety.
@@ -259,7 +308,7 @@ async function defaultHttpTransport({ chatId, html, imageDataUrl, replyMarkup })
 
 export async function sendTelegramToAdmins(html, options = {}) {
   const transport = customTransport || defaultHttpTransport;
-  const chatIds = config.telegram.adminChatIds;
+  const chatIds = await getActiveTelegramRecipientChatIds();
 
   const settled = await Promise.allSettled(
     chatIds.map((chatId) =>
@@ -708,6 +757,23 @@ export async function sendSeriesCashProofReviewAlert(bookings, options = {}) {
   const first = bookings[0];
   return sendTelegramToAdmins(html, {
     imageDataUrl: options.imageDataUrl || first?.paymentProof?.imageDataUrl,
+    replyMarkup: buildAdminFilterInlineKeyboard(),
+  });
+}
+
+export async function sendTelegramTestAlertToChat({ chatId, name }) {
+  const html = [
+    '<b>✅ تم تفعيل ربط بوت Twins Club بنجاح</b>',
+    '',
+    `مرحباً <b>${escapeHtml(name || 'الإدارة')}</b>،`,
+    'تمت إضافتك في قائمة مستلمي إشعارات النادي بنجاح. ستصلك هنا تنبيهات الحجوزات الجديدة وإيصالات التحويل وتذكيرات المواعيد، ويمكنك استخدام أزرار الفلترة بالأسفل في أي وقت.',
+  ].join('\n');
+
+  const transport = customTransport || defaultHttpTransport;
+  return transport({
+    chatId: String(chatId),
+    html,
+    parseMode: 'HTML',
     replyMarkup: buildAdminFilterInlineKeyboard(),
   });
 }

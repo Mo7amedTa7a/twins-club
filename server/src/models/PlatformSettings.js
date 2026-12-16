@@ -18,6 +18,39 @@ export const DEFAULT_PLATFORM_SETTINGS = Object.freeze({
   currency: 'EGP',
 });
 
+const telegramRecipientSchema = new mongoose.Schema(
+  {
+    chatId: {
+      type: String,
+      required: true,
+      trim: true,
+      match: [/^-?\d{5,20}$/, 'Chat ID must be a valid Telegram numeric ID'],
+    },
+    name: {
+      type: String,
+      required: true,
+      trim: true,
+      minlength: [2, 'Recipient name must be at least 2 characters'],
+      maxlength: [60, 'Recipient name must be at most 60 characters'],
+    },
+    roleLabel: {
+      type: String,
+      trim: true,
+      maxlength: [40, 'Role label cannot exceed 40 characters'],
+      default: 'صاحب الملعب / إدارة',
+    },
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
+    addedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  { _id: false }
+);
+
 const platformSettingsSchema = new mongoose.Schema(
   {
     key: {
@@ -76,6 +109,10 @@ const platformSettingsSchema = new mongoose.Schema(
       trim: true,
       uppercase: true,
       default: 'EGP',
+    },
+    telegramRecipients: {
+      type: [telegramRecipientSchema],
+      default: [],
     },
     updatedBy: {
       type: mongoose.Schema.Types.ObjectId,

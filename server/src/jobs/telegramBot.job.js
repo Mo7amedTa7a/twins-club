@@ -6,6 +6,7 @@ import {
   buildAdminReplyKeyboard,
   callTelegramBotMethod,
   escapeHtml,
+  isAuthorizedTelegramChatId,
 } from '../services/telegram.service.js';
 import { getClubTodayDateString } from '../utils/timeSlots.js';
 
@@ -15,9 +16,8 @@ let pollingActive = false;
 let pollingStopRequested = false;
 let nextUpdateOffset = 0;
 
-export function isAuthorizedTelegramAdmin(chatId) {
-  if (chatId === undefined || chatId === null) return false;
-  return config.telegram.adminChatIds.includes(String(chatId));
+export async function isAuthorizedTelegramAdmin(chatId) {
+  return isAuthorizedTelegramChatId(chatId);
 }
 
 function appendLinesWithinTelegramLimit(headerLines, entryBlocks, footerLines = []) {
@@ -292,7 +292,8 @@ export async function handleTelegramUpdate(update) {
     return { handled: false, reason: 'missing_chat_id' };
   }
 
-  if (!isAuthorizedTelegramAdmin(chatId)) {
+  const authorized = await isAuthorizedTelegramAdmin(chatId);
+  if (!authorized) {
     if (callback?.id) {
       await callTelegramBotMethod('answerCallbackQuery', {
         callback_query_id: callback.id,
@@ -300,9 +301,16 @@ export async function handleTelegramUpdate(update) {
         show_alert: true,
       }).catch(() => {});
     } else if (message?.text) {
+      const safeChatId = escapeHtml(String(chatId));
       await callTelegramBotMethod('sendMessage', {
         chat_id: chatId,
-        text: '⛔ عذراً، هذا البوت مخصص لإدارة Twins Club فقط.',
+        parse_mode: 'HTML',
+        text: [
+          '⛔ عذراً، حسابك غير مفعّل بعد على بوت إدارة <b>Twins Club</b>.',
+          '',
+          '📌 إذا كنت صاحب الملعب أو ضمن فريق الإدارة، انسخ معرّف التليجرام الخاص بك وأرسله للمسؤول لإضافتك من لوحة السوبر أدمن:',
+          `<code>${safeChatId}</code>`,
+        ].join('\n'),
       }).catch(() => {});
     }
     return { handled: false, authorized: false, action: 'unauthorized', chatId: String(chatId) };
@@ -384,6 +392,19 @@ export async function registerBotCommands() {
 }
 
 async function runTelegramPollingLoop() {
+  try {
+    const info = await callTelegramBotMethod('getWebhookInfo', {}, 8000);
+    if (info?.result?.url) {
+      console.log(
+        `Telegram polling skipped: active webhook is configured (${info.result.url}).`
+      );
+      pollingActive = false;
+      return;
+    }
+  } catch {
+    // Non-fatal; proceed to polling if getWebhookInfo fails transiently
+  }
+
   while (!pollingStopRequested) {
     try {
       const response = await callTelegramBotMethod(
@@ -410,11 +431,16 @@ async function runTelegramPollingLoop() {
     } catch (err) {
       if (pollingStopRequested) break;
       const msg = String(err?.message || 'Polling failed');
-      const isTransientTimeout = msg.toLowerCase().includes('timed out');
+      const lower = msg.toLowerCase();
+      if (lower.includes('while webhook is active')) {
+        console.log('Telegram polling stopped: an active webhook is handling bot updates.');
+        break;
+      }
+      const isTransientTimeout = lower.includes('timed out');
       if (!isTransientTimeout) {
         console.error('Telegram polling error:', msg);
       }
-      await sleep(msg.toLowerCase().includes('conflict') ? 10000 : isTransientTimeout ? 1000 : 4000);
+      await sleep(lower.includes('conflict') ? 10000 : isTransientTimeout ? 1000 : 4000);
     }
   }
 
