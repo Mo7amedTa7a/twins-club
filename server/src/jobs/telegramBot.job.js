@@ -368,7 +368,7 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function registerBotCommands() {
+export async function registerBotCommands() {
   try {
     await callTelegramBotMethod('setMyCommands', {
       commands: [

@@ -56,10 +56,11 @@ export function hashToken(token) {
 const LEGACY_REFRESH_COOKIE_PATHS = ['/api/auth/refresh'];
 
 export function refreshCookieOptions(cookiePath = '/api/auth') {
+  const sameSite = config.cookieSameSite || 'strict';
   return {
     httpOnly: true,
-    secure: config.isProduction,
-    sameSite: 'strict',
+    secure: config.isProduction || sameSite === 'none',
+    sameSite,
     path: cookiePath,
     maxAge: config.jwt.refreshTtlMs,
   };

@@ -41,8 +41,8 @@ if (!allowedEnvs.includes(rawEnv)) {
   errors.push(`NODE_ENV: must be one of ${allowedEnvs.join(', ')}`);
 }
 
-// PORT
-const port = parseIntInRange('PORT', getTrimmed('PORT'), 1, 65535);
+// PORT (defaults to 5000 if unset, e.g. in serverless runtimes like Vercel)
+const port = parseIntInRange('PORT', getTrimmed('PORT'), 1, 65535, 5000);
 
 // MONGO_URI
 const mongoUri = getTrimmed('MONGO_URI');
@@ -187,6 +187,24 @@ if (!cron.validate(reminderCronExpression)) {
   errors.push('REMINDER_CRON_EXPRESSION: must be a valid 5-field cron expression');
 }
 
+// Optional Vercel serverless cron & webhook security settings
+const cronSecret = getTrimmed('CRON_SECRET');
+if (cronSecret && cronSecret.length < 16) {
+  errors.push('CRON_SECRET: must be at least 16 characters when provided');
+}
+
+const telegramWebhookSecret = getTrimmed('TELEGRAM_WEBHOOK_SECRET');
+if (telegramWebhookSecret && !/^[A-Za-z0-9_-]{8,256}$/.test(telegramWebhookSecret)) {
+  errors.push(
+    'TELEGRAM_WEBHOOK_SECRET: must be 8 to 256 characters of letters, digits, _ or -'
+  );
+}
+
+const rawCookieSameSite = (getTrimmed('COOKIE_SAME_SITE') || 'strict').toLowerCase();
+if (!['strict', 'lax', 'none'].includes(rawCookieSameSite)) {
+  errors.push('COOKIE_SAME_SITE: must be strict, lax, or none');
+}
+
 // CLIENT_URL (comma-separated origins)
 const rawClientUrls = getTrimmed('CLIENT_URL');
 const clientOrigins = [];
@@ -266,7 +284,10 @@ export const config = Object.freeze({
     adminChatIds: Object.freeze(adminChatIds),
     reminderLeadMinutes,
     reminderCronExpression,
+    webhookSecret: telegramWebhookSecret,
   }),
+  cronSecret,
+  cookieSameSite: rawCookieSameSite,
   payment: Object.freeze({
     provider: paymentProvider,
     cashWalletNumber,
