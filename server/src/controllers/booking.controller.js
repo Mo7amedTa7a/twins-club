@@ -182,6 +182,26 @@ export const lockBooking = catchAsync(async (req, res, next) => {
   });
 });
 
+function buildPhoneCandidates(rawPhone) {
+  const clean = String(rawPhone || '').trim();
+  if (!clean) return [];
+  const set = new Set([clean]);
+
+  // Support Egyptian local (01xxxxxxxxx) and international (+201xxxxxxxxx / 201xxxxxxxxx) interchangeably
+  if (/^\+201[0-9]{9}$/.test(clean)) {
+    set.add(`0${clean.slice(3)}`);
+    set.add(clean.slice(1));
+  } else if (/^201[0-9]{9}$/.test(clean)) {
+    set.add(`+${clean}`);
+    set.add(`0${clean.slice(2)}`);
+  } else if (/^01[0-9]{9}$/.test(clean)) {
+    set.add(`+2${clean}`);
+    set.add(`2${clean}`);
+  }
+
+  return Array.from(set);
+}
+
 export const lookupBooking = catchAsync(async (req, res, next) => {
   const { bookingCode, customerPhone } = matchedData(req, {
     locations: ['body'],
@@ -189,7 +209,68 @@ export const lookupBooking = catchAsync(async (req, res, next) => {
   });
   await releaseExpiredLocks();
 
-  const normalizedCode = bookingCode.toUpperCase();
+  const normalizedCode = typeof bookingCode === 'string' ? bookingCode.trim().toUpperCase() : '';
+  const phoneCandidates = buildPhoneCandidates(customerPhone);
+
+  // Phone-only lookup (when user forgets their booking/member code)
+  if (!normalizedCode) {
+    if (phoneCandidates.length === 0) {
+      return next(new AppError('bookingCode or customerPhone is required', 400));
+    }
+
+    const member = await User.findOne({ phone: { $in: phoneCandidates } }).select(
+      'name phone memberCode pointsBalance lifetimePointsEarned freeBookingsEarned'
+    );
+
+    const bookingOrFilters = [{ customerPhone: { $in: phoneCandidates } }];
+    if (member) {
+      bookingOrFilters.unshift({ user: member._id });
+    }
+
+    const [bookings, rewards, settings] = await Promise.all([
+      Booking.find({ $or: bookingOrFilters })
+        .populate('pitch', 'name slug type surface currency')
+        .sort({ startTime: -1 })
+        .limit(30),
+      member
+        ? LoyaltyReward.find({ user: member._id })
+            .select('rewardCode status achievedAt claimedAt')
+            .sort({ status: -1, achievedAt: -1 })
+            .limit(20)
+        : Promise.resolve([]),
+      member ? getPlatformSettings() : Promise.resolve(null),
+    ]);
+
+    if (!member && bookings.length === 0) {
+      return next(new AppError('No member profile or bookings found for this phone number', 404));
+    }
+
+    const safeBookings = bookings.map(sanitizePublicBooking);
+    const safeMember = member
+      ? formatMemberSummary(
+          {
+            id: member.id,
+            name: member.name,
+            memberCode: member.memberCode,
+            pointsBalance: member.pointsBalance,
+            lifetimePointsEarned: member.lifetimePointsEarned,
+            freeBookingsEarned: member.freeBookingsEarned,
+          },
+          settings?.freeBookingThreshold,
+          rewards
+        )
+      : null;
+
+    return res.status(200).json({
+      status: 'success',
+      data: {
+        ...(safeMember ? { member: safeMember } : {}),
+        booking: safeBookings[0] || null,
+        seriesBookings: safeBookings,
+      },
+    });
+  }
+
   if (normalizedCode.startsWith('TCU-')) {
     const memberFilter = { memberCode: normalizedCode };
     if (customerPhone) memberFilter.phone = customerPhone;

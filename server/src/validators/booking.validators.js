@@ -92,6 +92,7 @@ export const lockBookingValidator = [
 
 export const lookupBookingValidator = [
   body('bookingCode')
+    .optional({ values: 'falsy' })
     .isString()
     .trim()
     .toUpperCase()
@@ -104,6 +105,16 @@ export const lookupBookingValidator = [
     .customSanitizer(sanitizePhone)
     .matches(PHONE_REGEX)
     .withMessage('customerPhone must be 8 to 15 digits (optional leading +)'),
+
+  body().custom((value) => {
+    const code = typeof value?.bookingCode === 'string' ? value.bookingCode.trim() : '';
+    const phone =
+      typeof value?.customerPhone === 'string' ? sanitizePhone(value.customerPhone) : '';
+    if (!code && !phone) {
+      throw new Error('Either bookingCode or customerPhone is required');
+    }
+    return true;
+  }),
 ];
 
 export const bookingCodeParamValidator = [

@@ -27,6 +27,7 @@ import { Button } from '../ui/Button.jsx';
 import { Skeleton } from '../ui/Skeleton.jsx';
 
 const CODE_REGEX = /^((TC|SER)-\d{8}|TCU)-[A-Z0-9]{6}$/i;
+const PHONE_REGEX = /^\+?[0-9]{8,15}$/;
 
 function statusTone(status) {
   if (status === 'CONFIRMED' || status === 'COMPLETED') return 'success';
@@ -102,11 +103,16 @@ export function BookingLookupView({ onNotify }) {
 
   const handleLookup = async (e) => {
     e.preventDefault();
-    const cleanCode = bookingCode.trim().toUpperCase();
+    const rawInput = bookingCode.trim();
+    const cleanCode = rawInput.toUpperCase();
+    const cleanPhone = rawInput.replace(/[\s-]+/g, '');
+    const isCode = CODE_REGEX.test(cleanCode);
+    const isPhone = !isCode && PHONE_REGEX.test(cleanPhone);
     const nextErrors = {};
 
-    if (!CODE_REGEX.test(cleanCode)) {
-      nextErrors.bookingCode = 'صيغة الكود غير صحيحة (مثال: TC-... أو SER-... أو TCU-...).';
+    if (!isCode && !isPhone) {
+      nextErrors.bookingCode =
+        'أدخل كود صحيح (TC-... أو SER-... أو TCU-...) أو رقم هاتف صحيح (8 إلى 15 رقماً).';
     }
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
@@ -116,16 +122,17 @@ export function BookingLookupView({ onNotify }) {
     setFoundBooking(null);
     setFoundSeriesBookings([]);
     try {
-      const res = await api.post('/bookings/lookup', {
-        bookingCode: cleanCode,
-      });
+      const payload = isCode ? { bookingCode: cleanCode } : { customerPhone: cleanPhone };
+      const res = await api.post('/bookings/lookup', payload);
       setFoundMember(res.data?.data?.member || null);
       setFoundBooking(res.data?.data?.booking || null);
       setFoundSeriesBookings(res.data?.data?.seriesBookings || []);
     } catch (err) {
       const msg =
         err.response?.status === 404
-          ? 'لم يتم العثور على حجز أو ملف لاعب مطابق لهذا الكود.'
+          ? isCode
+            ? 'لم يتم العثور على حجز أو ملف لاعب مطابق لهذا الكود.'
+            : 'لم يتم العثور على حجوزات أو حساب مسجّل بهذا الرقم.'
           : err.response?.data?.message || 'تعذر الاستعلام.';
       onNotify?.({ type: 'error', message: msg });
     } finally {
@@ -276,9 +283,9 @@ export function BookingLookupView({ onNotify }) {
             <Ticket className="w-6 h-6 text-white" aria-hidden="true" />
           </div>
           <div>
-            <h1 className="text-lg sm:text-xl font-extrabold">الاستعلام بالكود عن الحجز أو النقاط</h1>
+            <h1 className="text-lg sm:text-xl font-extrabold">الاستعلام بالكود أو رقم الهاتف</h1>
             <p className="text-xs text-blue-100 mt-0.5">
-              أدخل كود الحجز (TC-...) أو كود السلسلة (SER-...) أو كود اللاعب الدائم (TCU-...) للاستعلام مباشرة بدون رقم هاتف.
+              أدخل كود الحجز (TC-...) أو السلسلة (SER-...) أو كود اللاعب (TCU-...) — أو أدخل رقم هاتفك لو نسيت الكود لعرض حجوزاتك ونقاطك فوراً.
             </p>
           </div>
         </div>
@@ -287,7 +294,7 @@ export function BookingLookupView({ onNotify }) {
           <form onSubmit={handleLookup} noValidate className="flex flex-col sm:flex-row sm:items-end gap-3">
             <div className="flex-1">
               <label htmlFor="lookup-code" className="block text-xs font-bold text-ink mb-1.5">
-                كود الحجز أو كود السلسلة أو كود اللاعب (TCU-...)
+                كود الحجز / اللاعب (TCU-...) أو رقم الهاتف
               </label>
               <div className="relative">
                 <Ticket
@@ -300,8 +307,8 @@ export function BookingLookupView({ onNotify }) {
                   dir="ltr"
                   value={bookingCode}
                   onChange={(e) => setBookingCode(e.target.value)}
-                  placeholder="TC-... أو SER-... أو TCU-..."
-                  className="w-full min-h-11 pr-9 pl-3 text-right uppercase rounded-xl border border-line bg-surface text-sm focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/20"
+                  placeholder="TC-... / TCU-... أو رقم الهاتف 010..."
+                  className="w-full min-h-11 pr-9 pl-3 text-right rounded-xl border border-line bg-surface text-sm focus:outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-600/20"
                 />
               </div>
               {errors.bookingCode && (
@@ -311,7 +318,7 @@ export function BookingLookupView({ onNotify }) {
 
             <Button type="submit" disabled={isSearching} className="w-full sm:w-auto shrink-0">
               <Search className="w-4 h-4" aria-hidden="true" />
-              <span>{isSearching ? 'جاري البحث...' : 'بحث بالكود'}</span>
+              <span>{isSearching ? 'جاري البحث...' : 'بحث'}</span>
             </Button>
           </form>
 
@@ -445,9 +452,13 @@ export function BookingLookupView({ onNotify }) {
                     <div className="flex items-center justify-between text-xs font-extrabold text-brand-900">
                       <span className="inline-flex items-center gap-1.5">
                         <Repeat className="w-3.5 h-3.5 text-brand-700" aria-hidden="true" />
-                        <span>مواعيد السلسلة الأسبوعية ({foundSeriesBookings.length} أسابيع)</span>
+                        <span>
+                          {foundBooking.seriesCode
+                            ? `مواعيد السلسلة الأسبوعية (${foundSeriesBookings.length} أسابيع)`
+                            : `جميع الحجوزات المرتبطة بهذا الرقم (${foundSeriesBookings.length})`}
+                        </span>
                       </span>
-                      <span dir="ltr">{foundBooking.seriesCode}</span>
+                      {foundBooking.seriesCode && <span dir="ltr">{foundBooking.seriesCode}</span>}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {foundSeriesBookings.map((sb) => (
@@ -456,7 +467,10 @@ export function BookingLookupView({ onNotify }) {
                           className="rounded-xl bg-white border border-line px-3 py-2 flex items-center justify-between gap-2 text-xs"
                         >
                           <div>
-                            <span className="font-bold block">{formatDateAr(sb.date)}</span>
+                            <span className="font-bold block">
+                              {sb.pitch?.name ? `${sb.pitch.name} • ` : ''}
+                              {formatDateAr(sb.date)} ({formatSlotRangeAr(sb.startTimeLabel, sb.endTimeLabel)})
+                            </span>
                             <span className="text-[11px] text-ink-muted" dir="ltr">
                               {sb.bookingCode}
                             </span>

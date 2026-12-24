@@ -87,6 +87,33 @@ export function buildAdminFilterInlineKeyboard() {
   };
 }
 
+export function buildCashReviewInlineKeyboard({ targetId, isSeries = false } = {}) {
+  const filterRows = buildAdminFilterInlineKeyboard().inline_keyboard;
+  const idStr = targetId ? String(targetId).trim() : '';
+  if (!idStr) {
+    return { inline_keyboard: filterRows };
+  }
+
+  const okPrefix = isSeries ? 'bk_ok_s:' : 'bk_ok:';
+  const noPrefix = isSeries ? 'bk_no_s:' : 'bk_no:';
+
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: isSeries ? '✅ تأكيد كل السلسلة' : '✅ تأكيد الحجز',
+          callback_data: `${okPrefix}${idStr}`,
+        },
+        {
+          text: isSeries ? '❌ رفض السلسلة' : '❌ رفض التحويل',
+          callback_data: `${noPrefix}${idStr}`,
+        },
+      ],
+      ...filterRows,
+    ],
+  };
+}
+
 export function buildAdminReplyKeyboard() {
   return {
     keyboard: [
@@ -747,7 +774,10 @@ export async function sendCashProofReviewAlert(booking, options = {}) {
   const html = formatCashProofReviewHtml(booking);
   return sendTelegramToAdmins(html, {
     imageDataUrl: options.imageDataUrl || booking.paymentProof?.imageDataUrl,
-    replyMarkup: buildAdminFilterInlineKeyboard(),
+    replyMarkup: buildCashReviewInlineKeyboard({
+      targetId: booking?._id || booking?.id,
+      isSeries: false,
+    }),
   });
 }
 
@@ -757,7 +787,10 @@ export async function sendSeriesCashProofReviewAlert(bookings, options = {}) {
   const first = bookings[0];
   return sendTelegramToAdmins(html, {
     imageDataUrl: options.imageDataUrl || first?.paymentProof?.imageDataUrl,
-    replyMarkup: buildAdminFilterInlineKeyboard(),
+    replyMarkup: buildCashReviewInlineKeyboard({
+      targetId: first?._id || first?.id,
+      isSeries: true,
+    }),
   });
 }
 

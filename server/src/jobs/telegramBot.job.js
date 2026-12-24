@@ -1,12 +1,16 @@
 import { config } from '../config/env.js';
 import { Booking } from '../models/Booking.js';
-import { releaseExpiredLocks } from '../services/booking.service.js';
+import {
+  adminUpdateBookingStatus,
+  releaseExpiredLocks,
+} from '../services/booking.service.js';
 import {
   buildAdminFilterInlineKeyboard,
   buildAdminReplyKeyboard,
   callTelegramBotMethod,
   escapeHtml,
   isAuthorizedTelegramChatId,
+  sendTelegramToAdmins,
 } from '../services/telegram.service.js';
 import { getClubTodayDateString } from '../utils/timeSlots.js';
 
@@ -230,9 +234,24 @@ async function queryAndRenderFilterView(action) {
       .limit(20)
       .lean();
 
+    const actionRows = bookings.slice(0, 5).map((b) => {
+      const idStr = String(b._id);
+      const shortCode = String(b.bookingCode || '').slice(-11);
+      return [
+        { text: `✅ تأكيد ${shortCode}`, callback_data: `bk_ok:${idStr}` },
+        { text: `❌ رفض ${shortCode}`, callback_data: `bk_no:${idStr}` },
+      ];
+    });
+
     return {
       html: formatTelegramReviewListHtml(bookings),
       count: bookings.length,
+      replyMarkup: {
+        inline_keyboard: [
+          ...actionRows,
+          ...buildAdminFilterInlineKeyboard().inline_keyboard,
+        ],
+      },
     };
   }
 
@@ -270,6 +289,150 @@ async function queryAndRenderFilterView(action) {
   }
 
   return null;
+}
+
+function parseBookingActionCallback(rawData) {
+  const match = /^(bk_ok|bk_ok_s|bk_no|bk_no_s):([a-f0-9]{24})$/i.exec(
+    String(rawData || '').trim()
+  );
+  if (!match) return null;
+  const cmd = match[1].toLowerCase();
+  return {
+    bookingId: match[2],
+    isConfirm: cmd.startsWith('bk_ok'),
+    isSeries: cmd.endsWith('_s'),
+  };
+}
+
+function getCallbackActorLabel(callback) {
+  const first = callback?.from?.first_name || '';
+  const last = callback?.from?.last_name || '';
+  const full = `${first} ${last}`.trim();
+  if (full) return full;
+  if (callback?.from?.username) return `@${callback.from.username}`;
+  return `ID:${callback?.from?.id || 'Admin'}`;
+}
+
+async function clearBookingActionMarkup(callback) {
+  const messageId = callback?.message?.message_id;
+  const chatId = callback?.message?.chat?.id;
+  if (!messageId || !chatId) return;
+
+  await callTelegramBotMethod('editMessageReplyMarkup', {
+    chat_id: chatId,
+    message_id: messageId,
+    reply_markup: buildAdminFilterInlineKeyboard(),
+  }).catch(() => {});
+}
+
+async function handleBookingDecisionCallback({ callback, chatId, parsedAction }) {
+  const { bookingId, isConfirm, isSeries } = parsedAction;
+  const actorLabel = getCallbackActorLabel(callback);
+
+  const existing = await Booking.findById(bookingId).populate('pitch', 'name');
+  if (!existing) {
+    await callTelegramBotMethod('answerCallbackQuery', {
+      callback_query_id: callback.id,
+      text: 'لم يتم العثور على هذا الحجز.',
+      show_alert: true,
+    }).catch(() => {});
+    return { handled: true, authorized: true, action: 'booking_not_found', chatId: String(chatId) };
+  }
+
+  if (existing.status === 'CONFIRMED') {
+    await callTelegramBotMethod('answerCallbackQuery', {
+      callback_query_id: callback.id,
+      text: `✅ الحجز ${existing.bookingCode} مؤكد بالفعل.`,
+      show_alert: true,
+    }).catch(() => {});
+    await clearBookingActionMarkup(callback);
+    return {
+      handled: true,
+      authorized: true,
+      action: 'already_confirmed',
+      bookingCode: existing.bookingCode,
+      chatId: String(chatId),
+    };
+  }
+
+  if (['REJECTED', 'CANCELLED', 'EXPIRED', 'NO_SHOW', 'COMPLETED'].includes(existing.status)) {
+    await callTelegramBotMethod('answerCallbackQuery', {
+      callback_query_id: callback.id,
+      text: `هذا الحجز بحالة (${existing.status}) ولا يمكن تعديله.`,
+      show_alert: true,
+    }).catch(() => {});
+    await clearBookingActionMarkup(callback);
+    return {
+      handled: true,
+      authorized: true,
+      action: 'already_terminal',
+      bookingCode: existing.bookingCode,
+      chatId: String(chatId),
+    };
+  }
+
+  try {
+    const targetStatus = isConfirm ? 'CONFIRMED' : 'REJECTED';
+    const result = await adminUpdateBookingStatus({
+      bookingId,
+      status: targetStatus,
+      ...(isConfirm
+        ? { depositPaid: existing.depositRequired }
+        : { cancelReason: `تم رفض التحويل عبر بوت التليجرام بواسطة ${actorLabel}` }),
+      paymentMethod: existing.paymentMethod || 'WALLET',
+      scope: isSeries && existing.seriesCode ? 'UPCOMING_SERIES' : 'SINGLE',
+      notes: `تم ${isConfirm ? 'تأكيد الحجز' : 'رفض التحويل'} عبر بوت التليجرام (${actorLabel})`,
+    });
+
+    await callTelegramBotMethod('answerCallbackQuery', {
+      callback_query_id: callback.id,
+      text: isConfirm
+        ? `✅ تم تأكيد الحجز ${existing.bookingCode} بنجاح`
+        : `❌ تم رفض التحويل وتحرير الميعاد`,
+      show_alert: false,
+    }).catch(() => {});
+
+    await clearBookingActionMarkup(callback);
+
+    if (!isConfirm) {
+      const pitchName = escapeHtml(existing.pitch?.name || 'الملعب');
+      const rejectNotice = [
+        '<b>❌ Twins Club - تم رفض التحويل وتحرير الميعاد</b>',
+        '',
+        `<b>كود الحجز:</b> <code>${escapeHtml(existing.bookingCode)}</code>`,
+        `<b>الملعب:</b> ${pitchName}`,
+        `<b>الميعاد:</b> ${escapeHtml(existing.date)} | ${escapeHtml(existing.startTimeLabel)} - ${escapeHtml(existing.endTimeLabel)}`,
+        `<b>بواسطة:</b> ${escapeHtml(actorLabel)}`,
+      ].join('\n');
+
+      await sendTelegramToAdmins(rejectNotice, {
+        replyMarkup: buildAdminFilterInlineKeyboard(),
+      }).catch(() => {});
+    }
+
+    return {
+      handled: true,
+      authorized: true,
+      action: isConfirm ? 'confirm_booking' : 'reject_booking',
+      bookingCode: existing.bookingCode,
+      updatedCount: result.updatedCount || 1,
+      chatId: String(chatId),
+    };
+  } catch (err) {
+    await callTelegramBotMethod('answerCallbackQuery', {
+      callback_query_id: callback.id,
+      text: String(err?.message || 'تعذر تنفيذ الإجراء').slice(0, 180),
+      show_alert: true,
+    }).catch(() => {});
+
+    return {
+      handled: true,
+      authorized: true,
+      action: 'booking_action_error',
+      error: err?.message,
+      chatId: String(chatId),
+    };
+  }
 }
 
 /**
@@ -316,6 +479,17 @@ export async function handleTelegramUpdate(update) {
     return { handled: false, authorized: false, action: 'unauthorized', chatId: String(chatId) };
   }
 
+  if (callback) {
+    const bookingDecision = parseBookingActionCallback(callback.data);
+    if (bookingDecision) {
+      return handleBookingDecisionCallback({
+        callback,
+        chatId,
+        parsedAction: bookingDecision,
+      });
+    }
+  }
+
   if (callback?.id) {
     await callTelegramBotMethod('answerCallbackQuery', {
       callback_query_id: callback.id,
@@ -360,7 +534,7 @@ export async function handleTelegramUpdate(update) {
     text: rendered.html,
     parse_mode: 'HTML',
     disable_web_page_preview: true,
-    reply_markup: buildAdminFilterInlineKeyboard(),
+    reply_markup: rendered.replyMarkup || buildAdminFilterInlineKeyboard(),
   });
 
   return {
