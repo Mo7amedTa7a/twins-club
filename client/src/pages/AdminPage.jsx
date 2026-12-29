@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { BarChart3, CalendarRange, ClipboardList, RefreshCw, Settings2, Users } from 'lucide-react';
+import {
+  BarChart3,
+  CalendarRange,
+  ClipboardList,
+  Gamepad2,
+  RefreshCw,
+  Settings2,
+  Trophy,
+  Users,
+} from 'lucide-react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { AdminBookingsView } from '../components/admin/AdminBookingsView.jsx';
 import { BookingDetailDrawer } from '../components/admin/BookingDetailDrawer.jsx';
@@ -14,6 +23,12 @@ import { Skeleton } from '../components/ui/Skeleton.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { api } from '../lib/api.js';
 import { formatDateAr, getTodayDateStr } from '../utils/bookingPricing.js';
+
+const PSAdminSection = lazy(() =>
+  import('../modules/playstation/pages/PSAdminSection.jsx').then((m) => ({
+    default: m.PSAdminSection,
+  }))
+);
 
 export function AdminPage({ onNotify, initialTab = 'schedule' }) {
   const { user, isAdmin, canAccessAdminPanel, hasPermission, hasAnyPermission, isInitializing } =
@@ -35,8 +50,41 @@ export function AdminPage({ onNotify, initialTab = 'schedule' }) {
     'VIEW_FINANCE',
     'MANAGE_PITCHES'
   );
+  const canAccessPitchesModule =
+    isAdmin ||
+    hasAnyPermission(
+      'VIEW_SCHEDULE',
+      'VIEW_BOOKINGS',
+      'CREATE_MANUAL_BOOKING',
+      'REVIEW_CASH_PAYMENTS',
+      'CANCEL_RESCHEDULE_BOOKINGS',
+      'VIEW_FINANCE',
+      'MANAGE_EXPENSES_REFUNDS',
+      'MANAGE_PITCHES'
+    );
+  const canAccessPSModule =
+    isAdmin ||
+    hasAnyPermission(
+      'PS_VIEW_SCHEDULE',
+      'PS_VIEW_BOOKINGS',
+      'PS_CREATE_MANUAL_BOOKING',
+      'PS_REVIEW_CASH_PAYMENTS',
+      'PS_CANCEL_RESCHEDULE_BOOKINGS',
+      'PS_VIEW_FINANCE',
+      'PS_MANAGE_EXPENSES_REFUNDS',
+      'PS_MANAGE_CONSOLES'
+    );
 
+  const [activeModule, setActiveModule] = useState('pitches');
   const [activeTab, setActiveTab] = useState(initialTab);
+
+  useEffect(() => {
+    if (!canAccessPitchesModule && canAccessPSModule) {
+      setActiveModule('playstation');
+    } else if (canAccessPitchesModule && !canAccessPSModule) {
+      setActiveModule('pitches');
+    }
+  }, [canAccessPitchesModule, canAccessPSModule]);
   const [selectedDate, setSelectedDate] = useState(getTodayDateStr());
   const [bookingsRefreshKey, setBookingsRefreshKey] = useState(0);
   const [pendingCount, setPendingCount] = useState(0);
@@ -233,8 +281,59 @@ export function AdminPage({ onNotify, initialTab = 'schedule' }) {
         </button>
       </motion.section>
 
-      {/* Top KPI Strip (Finance-authorized only) */}
-      {canViewFinance && <KpiStrip kpi={kpi} isLoading={isLoadingKpi} />}
+      {/* Top Module Switcher (Isolated Pitches vs PlayStation) */}
+      {canAccessPitchesModule && canAccessPSModule && (
+        <div
+          role="tablist"
+          aria-label="اختيار الموديول"
+          className="inline-flex items-center gap-1.5 p-1.5 bg-surface border border-line rounded-2xl shadow-xs"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeModule === 'pitches'}
+            onClick={() => setActiveModule('pitches')}
+            className={`inline-flex items-center gap-2 min-h-11 px-4 py-2 rounded-xl text-sm font-extrabold transition-all cursor-pointer ${
+              activeModule === 'pitches'
+                ? 'bg-brand-800 text-white shadow-sm'
+                : 'text-ink-muted hover:text-ink hover:bg-slate-100'
+            }`}
+          >
+            <Trophy className="w-4 h-4" aria-hidden="true" />
+            <span>إدارة الملاعب</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeModule === 'playstation'}
+            onClick={() => setActiveModule('playstation')}
+            className={`inline-flex items-center gap-2 min-h-11 px-4 py-2 rounded-xl text-sm font-extrabold transition-all cursor-pointer ${
+              activeModule === 'playstation'
+                ? 'bg-indigo-700 text-white shadow-sm'
+                : 'text-ink-muted hover:text-ink hover:bg-slate-100'
+            }`}
+          >
+            <Gamepad2 className="w-4 h-4" aria-hidden="true" />
+            <span>إدارة البلايستيشن</span>
+          </button>
+        </div>
+      )}
+
+      {activeModule === 'playstation' && canAccessPSModule ? (
+        <Suspense
+          fallback={
+            <div className="space-y-4">
+              <Skeleton className="h-24 w-full rounded-2xl" />
+              <Skeleton className="h-80 w-full rounded-2xl" />
+            </div>
+          }
+        >
+          <PSAdminSection onNotify={onNotify} />
+        </Suspense>
+      ) : (
+        <>
+          {/* Top KPI Strip (Finance-authorized only) */}
+          {canViewFinance && <KpiStrip kpi={kpi} isLoading={isLoadingKpi} />}
 
       {/* Animated Responsive Section Tabs */}
       <div
@@ -349,6 +448,8 @@ export function AdminPage({ onNotify, initialTab = 'schedule' }) {
         canReviewPayments={canReviewPayments}
         canCancelReschedule={canCancelReschedule}
       />
+        </>
+      )}
     </div>
   );
 }

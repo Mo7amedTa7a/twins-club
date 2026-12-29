@@ -47,7 +47,7 @@ function withCrossTabRefreshLock(task) {
  * Prevents React StrictMode double-mounts, concurrent 401s, or simultaneous tabs
  * from sending duplicate rotating refresh cookies and tripping reuse detection.
  */
-export function refreshAuthSession({ useRecentCache = false } = {}) {
+export function refreshAuthSession({ useRecentCache = false, optional = false } = {}) {
   if (
     useRecentCache &&
     lastRefreshResult &&
@@ -62,7 +62,7 @@ export function refreshAuthSession({ useRecentCache = false } = {}) {
   if (!refreshPromise) {
     refreshPromise = withCrossTabRefreshLock(async () => {
       try {
-        const res = await api.post('/auth/refresh');
+        const res = await api.post(optional ? '/auth/refresh?optional=1' : '/auth/refresh');
         const { accessToken: newToken = null, user = null } = res.data?.data || {};
         accessToken = newToken;
         const data = { accessToken: newToken, user };

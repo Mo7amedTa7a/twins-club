@@ -26,6 +26,7 @@ export function AuthProvider({ children }) {
       try {
         const { accessToken, user: loadedUser } = await refreshAuthSession({
           useRecentCache: true,
+          optional: true,
         });
         if (!active) return;
         if (accessToken && loadedUser) {

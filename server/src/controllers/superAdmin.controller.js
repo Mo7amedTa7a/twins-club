@@ -32,6 +32,8 @@ export const getPublicSettings = catchAsync(async (_req, res) => {
             pointsPerBooking: settings.pointsPerBooking,
             freeBookingThreshold: settings.freeBookingThreshold,
             loyaltyEnabled: settings.loyaltyEnabled,
+            playstationEnabled: Boolean(settings.playstationEnabled),
+            psRecurringEnabled: settings.psRecurringEnabled !== false,
             cashWalletNumber: settings.cashWalletNumber || '01067325586',
             currency: settings.currency,
           },

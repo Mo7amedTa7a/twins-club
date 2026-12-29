@@ -41,6 +41,16 @@ const loyaltyRewardSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Booking',
     },
+    claimedBookingCode: {
+      type: String,
+      trim: true,
+      uppercase: true,
+    },
+    claimedBookingModule: {
+      type: String,
+      enum: ['PITCH', 'PLAYSTATION'],
+      default: 'PITCH',
+    },
     claimedByAdmin: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

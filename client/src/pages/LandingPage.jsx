@@ -113,6 +113,12 @@ export function LandingPage() {
       image: '/images/playstation-lounge.jpg',
       Icon: Gamepad2,
       highlights: ['أجهزة PlayStation 5', 'شاشات 4K عملاقة', 'بطولات وتجمعات الأصحاب'],
+      ...(settings.playstationEnabled
+        ? {
+            to: '/playstation',
+            ctaLabel: 'احجز جهاز البلايستيشن الآن',
+          }
+        : {}),
     },
     {
       title: 'بينج بونج وبلياردو',
@@ -207,6 +213,17 @@ export function LandingPage() {
                 <span>احجز ملعبك الآن</span>
                 <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               </Link>
+
+              {settings.playstationEnabled && (
+                <Link
+                  to="/playstation"
+                  className="inline-flex items-center justify-center gap-2 min-h-12 px-6 py-3 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-extrabold text-sm sm:text-base shadow-lg border border-indigo-300/40 transition-all"
+                >
+                  <Gamepad2 className="w-5 h-5 text-amber-300" aria-hidden="true" />
+                  <span>احجز بلايستيشن</span>
+                  <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                </Link>
+              )}
 
               <Link
                 to={isAuthenticated ? '/lookup' : '/login'}
@@ -428,10 +445,12 @@ export function LandingPage() {
                   Icon,
                   highlights,
                   href,
+                  to,
                   ctaLabel,
                 },
                 idx
               ) => {
+                const isInteractive = Boolean(href || to);
                 const cardContent = (
                   <>
                     <div
@@ -455,6 +474,12 @@ export function LandingPage() {
                         <span className="absolute top-3.5 left-3.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 text-brand-950 text-[11px] font-extrabold shadow-md">
                           <span>زيارة الموقع</span>
                           <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        </span>
+                      )}
+                      {to && !href && (
+                        <span className="absolute top-3.5 left-3.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-500 text-white text-[11px] font-extrabold shadow-md">
+                          <span>حجز أونلاين</span>
+                          <ArrowLeft className="w-3 h-3" aria-hidden="true" />
                         </span>
                       )}
                       <span className="absolute bottom-3 right-3.5 text-[11px] font-bold text-blue-100">
@@ -489,6 +514,12 @@ export function LandingPage() {
                             <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                           </div>
                         )}
+                        {to && !href && (
+                          <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-indigo-700 group-hover:text-indigo-900">
+                            <span>{ctaLabel || 'احجز الآن'}</span>
+                            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                          </div>
+                        )}
                       </div>
                     </div>
                   </>
@@ -502,7 +533,7 @@ export function LandingPage() {
                     viewport={{ once: true, amount: 0.2 }}
                     transition={{ duration: 0.35, delay: idx * 0.08 }}
                     whileHover={{ y: -4 }}
-                    className={`group bg-surface border rounded-3xl overflow-hidden shadow-sm hover:shadow-xl hover:shadow-brand-950/10 transition-all flex flex-col ${href ? 'border-brand-600/30 hover:border-brand-700 cursor-pointer' : 'border-line'
+                    className={`group bg-surface border rounded-3xl overflow-hidden shadow-sm hover:shadow-xl hover:shadow-brand-950/10 transition-all flex flex-col ${isInteractive ? 'border-brand-600/30 hover:border-brand-700 cursor-pointer' : 'border-line'
                       }`}
                   >
                     {href ? (
@@ -514,6 +545,13 @@ export function LandingPage() {
                       >
                         {cardContent}
                       </a>
+                    ) : to ? (
+                      <Link
+                        to={to}
+                        className="flex flex-col flex-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-700 rounded-3xl"
+                      >
+                        {cardContent}
+                      </Link>
                     ) : (
                       cardContent
                     )}

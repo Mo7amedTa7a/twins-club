@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Award,
@@ -27,7 +27,14 @@ import { Badge } from '../components/ui/Badge.jsx';
 import { Button } from '../components/ui/Button.jsx';
 import { Skeleton } from '../components/ui/Skeleton.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import { usePlatformSettings } from '../hooks/usePlatformSettings.js';
 import { api } from '../lib/api.js';
+
+const PSLookupSection = lazy(() =>
+  import('../modules/playstation/components/PSLookupSection.jsx').then((m) => ({
+    default: m.PSLookupSection,
+  }))
+);
 import {
   formatDateAr,
   formatMoney,
@@ -80,6 +87,7 @@ function translatePointsType(type) {
 
 export function ProfilePage({ onNotify }) {
   const { user, isAuthenticated, isInitializing, updateUser, refreshUser } = useAuth();
+  const { settings: platformSettings } = usePlatformSettings();
 
   const [bookings, setBookings] = useState([]);
   const [loyalty, setLoyalty] = useState(null);
@@ -920,6 +928,12 @@ export function ProfilePage({ onNotify }) {
           )}
         </section>
       </div>
+
+      {platformSettings.playstationEnabled && (
+        <Suspense fallback={null}>
+          <PSLookupSection onNotify={onNotify} />
+        </Suspense>
+      )}
     </motion.div>
   );
 }

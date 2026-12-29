@@ -49,7 +49,8 @@ app.use(
 
 // Capture raw bytes for cryptographic webhook HMAC signature verification; allow larger payload ONLY on receipt upload
 app.use((req, res, next) => {
-  const isProofUpload = /^\/api\/bookings\/draft\/[^/]+\/submit-proof$/i.test(req.path);
+  const isProofUpload =
+    /^\/api\/(?:playstation\/)?bookings\/draft\/[^/]+\/submit-proof$/i.test(req.path);
   return express.json({
     limit: isProofUpload ? '3mb' : '10kb',
     verify: (innerReq, _res, buf) => {

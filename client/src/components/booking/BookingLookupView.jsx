@@ -304,7 +304,7 @@ export function BookingLookupView({ onNotify }) {
                 <input
                   id="lookup-code"
                   type="text"
-                  dir="ltr"
+                  dir="auto"
                   value={bookingCode}
                   onChange={(e) => setBookingCode(e.target.value)}
                   placeholder="TC-... / TCU-... أو رقم الهاتف 010..."

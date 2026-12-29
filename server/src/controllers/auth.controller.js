@@ -88,9 +88,24 @@ export const login = catchAsync(async (req, res, next) => {
 });
 
 export const refresh = catchAsync(async (req, res, next) => {
+  const isOptionalBootstrap = req.query?.optional === '1';
+  const sendUnauthenticated = (message = 'Not authenticated') => {
+    if (isOptionalBootstrap) {
+      return res.status(200).json({
+        status: 'success',
+        data: {
+          user: null,
+          accessToken: null,
+          authenticated: false,
+        },
+      });
+    }
+    return next(new AppError(message, 401));
+  };
+
   const candidates = extractRefreshTokenCandidates(req);
   if (candidates.length === 0) {
-    return next(new AppError('Not authenticated', 401));
+    return sendUnauthenticated('Not authenticated');
   }
 
   let incomingToken = null;
@@ -107,7 +122,7 @@ export const refresh = catchAsync(async (req, res, next) => {
 
   if (!payload || !incomingToken) {
     clearRefreshCookie(res);
-    return next(new AppError('Not authenticated', 401));
+    return sendUnauthenticated('Not authenticated');
   }
 
   const incomingHash = hashToken(incomingToken);
@@ -125,7 +140,7 @@ export const refresh = catchAsync(async (req, res, next) => {
     // Reuse detection or invalidated session: revoke any active refresh token for this user
     await User.updateOne({ _id: payload.sub }, { $unset: { refreshToken: 1 } });
     clearRefreshCookie(res);
-    return next(new AppError('Session expired, please log in again', 401));
+    return sendUnauthenticated('Session expired, please log in again');
   }
 
   if (user.isActive === false) {

@@ -1,12 +1,17 @@
 import { config } from '../config/env.js';
 import { Booking } from '../models/Booking.js';
 import {
+  handlePSTelegramCallback,
+  handlePSTelegramFilterUpdate,
+} from '../modules/playstation/index.js';
+import {
   adminUpdateBookingStatus,
   releaseExpiredLocks,
 } from '../services/booking.service.js';
 import {
   buildAdminFilterInlineKeyboard,
   buildAdminReplyKeyboard,
+  buildPitchesReplyKeyboard,
   callTelegramBotMethod,
   escapeHtml,
   isAuthorizedTelegramChatId,
@@ -194,7 +199,7 @@ export function resolveTelegramFilterAction(textOrData) {
     raw === 'filter:confirmed' ||
     normalized === '/confirmed' ||
     normalized.startsWith('/confirmed@') ||
-    raw.includes('المؤكدة')
+    raw.includes('مؤكدة')
   ) {
     return 'confirmed';
   }
@@ -203,9 +208,20 @@ export function resolveTelegramFilterAction(textOrData) {
     raw === 'filter:today' ||
     normalized === '/today' ||
     normalized.startsWith('/today@') ||
-    raw.includes('جدول اليوم')
+    raw.includes('جدول اليوم') ||
+    raw.includes('جدول الملاعب')
   ) {
     return 'today';
+  }
+
+  if (
+    raw === 'menu:pitches' ||
+    normalized === '/pitches' ||
+    normalized.startsWith('/pitches@') ||
+    (raw.includes('ملاعب') &&
+      (raw.includes('قسم') || raw.includes('التبديل') || raw.includes('الانتقال')))
+  ) {
+    return 'pitches_menu';
   }
 
   if (
@@ -213,7 +229,8 @@ export function resolveTelegramFilterAction(textOrData) {
     normalized.startsWith('/start@') ||
     normalized === '/menu' ||
     normalized.startsWith('/menu@') ||
-    raw === 'القائمة'
+    raw === 'القائمة' ||
+    raw.includes('القائمة الرئيسية')
   ) {
     return 'menu';
   }
@@ -480,6 +497,19 @@ export async function handleTelegramUpdate(update) {
   }
 
   if (callback) {
+    try {
+      const psHandled = await handlePSTelegramCallback({
+        callback,
+        chatId,
+        actorLabel: getCallbackActorLabel(callback),
+      });
+      if (psHandled) {
+        return psHandled;
+      }
+    } catch (err) {
+      console.error('[PlayStation] Telegram callback error:', err?.message);
+    }
+
     const bookingDecision = parseBookingActionCallback(callback.data);
     if (bookingDecision) {
       return handleBookingDecisionCallback({
@@ -497,6 +527,17 @@ export async function handleTelegramUpdate(update) {
   }
 
   const input = callback ? callback.data : message?.text;
+
+  // Isolated PlayStation bot filters & commands (checked before Pitch keyword fallback)
+  try {
+    const psFilterResult = await handlePSTelegramFilterUpdate({ input, chatId });
+    if (psFilterResult) {
+      return psFilterResult;
+    }
+  } catch (err) {
+    console.error('[PlayStation] Telegram filter error:', err?.message);
+  }
+
   const action = resolveTelegramFilterAction(input);
 
   if (!action) {
@@ -505,12 +546,11 @@ export async function handleTelegramUpdate(update) {
 
   if (action === 'menu') {
     const html = [
-      '<b>🏟️ لوحة تحكم بوت Twins Club</b>',
+      '<b>🏟️🎮 القائمة الرئيسية — بوت Twins Club</b>',
       '',
-      'اختر الفلتر المطلوب من الأزرار بالأسفل أو استخدم الأوامر:',
-      '• /review — ⏳ المواعيد المحتاجة مراجعة',
-      '• /confirmed — ✅ الحجوزات المؤكدة القادمة',
-      '• /today — 📅 جدول اليوم',
+      'اختر القسم المطلوب من الأزرار بالأسفل لعرض أزراره بشكل منفصل:',
+      '• <b>🏟️ قسم الملاعب</b> (/pitches)',
+      '• <b>🎮 قسم البلايستيشن</b> (/ps)',
     ].join('\n');
 
     await callTelegramBotMethod('sendMessage', {
@@ -522,6 +562,27 @@ export async function handleTelegramUpdate(update) {
     });
 
     return { handled: true, authorized: true, action: 'menu', chatId: String(chatId) };
+  }
+
+  if (action === 'pitches_menu') {
+    const html = [
+      '<b>🏟️ قسم الملاعب — Twins Club</b>',
+      '',
+      'اختر من أزرار الملاعب بالأسفل:',
+      '• /review — ⏳ مواعيد الملاعب المحتاجة مراجعة',
+      '• /confirmed — ✅ حجوزات الملاعب المؤكدة القادمة',
+      '• /today — 📅 جدول الملاعب اليوم',
+    ].join('\n');
+
+    await callTelegramBotMethod('sendMessage', {
+      chat_id: chatId,
+      text: html,
+      parse_mode: 'HTML',
+      disable_web_page_preview: true,
+      reply_markup: buildPitchesReplyKeyboard(),
+    });
+
+    return { handled: true, authorized: true, action: 'pitches_menu', chatId: String(chatId) };
   }
 
   const rendered = await queryAndRenderFilterView(action);
@@ -554,10 +615,15 @@ export async function registerBotCommands() {
   try {
     await callTelegramBotMethod('setMyCommands', {
       commands: [
-        { command: 'review', description: 'المواعيد المحتاجة مراجعة' },
-        { command: 'confirmed', description: 'الحجوزات المؤكدة القادمة' },
-        { command: 'today', description: 'جدول حجوزات اليوم' },
-        { command: 'menu', description: 'إظهار أزرار الفلترة' },
+        { command: 'menu', description: '🏠 القائمة الرئيسية (اختيار الملاعب أو البلايستيشن)' },
+        { command: 'pitches', description: '🏟️ فتح أزرار قسم الملاعب' },
+        { command: 'ps', description: '🎮 فتح أزرار قسم البلايستيشن' },
+        { command: 'review', description: '🏟️ مواعيد الملاعب المحتاجة مراجعة' },
+        { command: 'confirmed', description: '🏟️ حجوزات الملاعب المؤكدة القادمة' },
+        { command: 'today', description: '🏟️ جدول حجوزات الملاعب اليوم' },
+        { command: 'ps_review', description: '🎮 حجوزات البلايستيشن المحتاجة مراجعة' },
+        { command: 'ps_confirmed', description: '🎮 حجوزات البلايستيشن المؤكدة القادمة' },
+        { command: 'ps_today', description: '🎮 جدول حجوزات البلايستيشن اليوم' },
       ],
     });
   } catch (err) {

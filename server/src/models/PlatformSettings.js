@@ -14,6 +14,8 @@ export const DEFAULT_PLATFORM_SETTINGS = Object.freeze({
   pointsPerBooking: 50, // Registered users earn 50 points per confirmed booking
   freeBookingThreshold: 5000, // Reaching 5000 points unlocks a free booking reward
   loyaltyEnabled: true,
+  playstationEnabled: false, // Controlled by Super Admin — hidden from public until enabled
+  psRecurringEnabled: true, // Controlled by Admin/Super Admin — toggles weekly fixed-slot booking for PS
   cashWalletNumber: '01067325586',
   currency: 'EGP',
 });
@@ -97,6 +99,14 @@ const platformSettingsSchema = new mongoose.Schema(
     loyaltyEnabled: {
       type: Boolean,
       default: DEFAULT_PLATFORM_SETTINGS.loyaltyEnabled,
+    },
+    playstationEnabled: {
+      type: Boolean,
+      default: DEFAULT_PLATFORM_SETTINGS.playstationEnabled,
+    },
+    psRecurringEnabled: {
+      type: Boolean,
+      default: DEFAULT_PLATFORM_SETTINGS.psRecurringEnabled,
     },
     cashWalletNumber: {
       type: String,

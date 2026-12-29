@@ -58,6 +58,46 @@ export const STAFF_PERMISSION_META = [
     label: 'إدارة الملاعب والأسعار',
     description: 'تعديل بيانات الملاعب وأسعار النهار والذروة والعربون',
   },
+  {
+    key: 'PS_VIEW_SCHEDULE',
+    label: 'بلايستيشن: عرض جدول الأجهزة',
+    description: 'رؤية ساعات أجهزة البلايستيشن المتاحة والمحجوزة يومياً',
+  },
+  {
+    key: 'PS_VIEW_BOOKINGS',
+    label: 'بلايستيشن: عرض الحجوزات',
+    description: 'تصفح قائمة حجوزات البلايستيشن وحالاتها وإيصالاتها',
+  },
+  {
+    key: 'PS_CREATE_MANUAL_BOOKING',
+    label: 'بلايستيشن: إضافة حجز يدوي',
+    description: 'تسجيل حجز مباشر أو تليفوني على أجهزة البلايستيشن',
+  },
+  {
+    key: 'PS_REVIEW_CASH_PAYMENTS',
+    label: 'بلايستيشن: تأكيد التحويلات وتحصيل المتبقي',
+    description: 'قبول أو رفض إيصالات حجز البلايستيشن وتحصيل الباقي في الصالة',
+  },
+  {
+    key: 'PS_CANCEL_RESCHEDULE_BOOKINGS',
+    label: 'بلايستيشن: إلغاء ونقل الحجوزات',
+    description: 'تعديل الجهاز أو الميعاد أو وضع اللعب أو إلغاء حجز البلايستيشن',
+  },
+  {
+    key: 'PS_VIEW_FINANCE',
+    label: 'بلايستيشن: السجل المالي والأرباح',
+    description: 'الاطلاع على إيرادات وتقارير صالة البلايستيشن فقط',
+  },
+  {
+    key: 'PS_MANAGE_EXPENSES_REFUNDS',
+    label: 'بلايستيشن: المصروفات والاسترداد',
+    description: 'تسجيل مصروفات الصالة أو عمل استرداد مالي لحجوزات البلايستيشن',
+  },
+  {
+    key: 'PS_MANAGE_CONSOLES',
+    label: 'بلايستيشن: إدارة الأجهزة والتثبيت',
+    description: 'التحكم في عدد الأجهزة والأسعار (سنجل/مالتي) وتشغيل/إيقاف نظام التثبيت',
+  },
 ];
 
 const PERMISSION_LABEL_MAP = Object.fromEntries(
@@ -95,6 +135,33 @@ const ROLE_PRESETS = [
     id: 'accountant',
     label: 'محاسب مالية ومصروفات',
     permissions: ['VIEW_FINANCE', 'MANAGE_EXPENSES_REFUNDS'],
+  },
+  {
+    id: 'ps_cashier',
+    label: 'موظف بلايستيشن (استقبال وكاشير فقط)',
+    permissions: [
+      'PS_VIEW_SCHEDULE',
+      'PS_VIEW_BOOKINGS',
+      'PS_CREATE_MANUAL_BOOKING',
+      'PS_REVIEW_CASH_PAYMENTS',
+    ],
+  },
+  {
+    id: 'ps_supervisor',
+    label: 'مشرف صالة بلايستيشن كامل (بدون المالية)',
+    permissions: [
+      'PS_VIEW_SCHEDULE',
+      'PS_VIEW_BOOKINGS',
+      'PS_CREATE_MANUAL_BOOKING',
+      'PS_REVIEW_CASH_PAYMENTS',
+      'PS_CANCEL_RESCHEDULE_BOOKINGS',
+      'PS_MANAGE_CONSOLES',
+    ],
+  },
+  {
+    id: 'ps_accountant',
+    label: 'محاسب بلايستيشن فقط',
+    permissions: ['PS_VIEW_FINANCE', 'PS_MANAGE_EXPENSES_REFUNDS'],
   },
 ];
 

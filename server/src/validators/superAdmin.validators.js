@@ -42,6 +42,18 @@ export const updatePlatformSettingsValidator = [
     .withMessage('loyaltyEnabled must be a boolean')
     .toBoolean(),
 
+  body('playstationEnabled')
+    .optional()
+    .isBoolean()
+    .withMessage('playstationEnabled must be a boolean')
+    .toBoolean(),
+
+  body('psRecurringEnabled')
+    .optional()
+    .isBoolean()
+    .withMessage('psRecurringEnabled must be a boolean')
+    .toBoolean(),
+
   body('cashWalletNumber')
     .optional()
     .isString()

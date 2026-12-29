@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   CalendarDays,
   Crown,
+  Gamepad2,
   Home,
   LayoutDashboard,
   LogIn,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { usePlatformSettings } from '../../hooks/usePlatformSettings.js';
 import { SiteFooter } from './SiteFooter.jsx';
 
 const ROLE_BADGE_AR = {
@@ -25,6 +27,7 @@ const ROLE_BADGE_AR = {
 
 export function AppShell({ children }) {
   const { user, isInitializing, isAdmin, isSuperAdmin, canAccessAdminPanel, logout } = useAuth();
+  const { settings } = usePlatformSettings();
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -63,6 +66,16 @@ export function AppShell({ children }) {
       label: 'احجز ملعبك',
       Icon: CalendarDays,
     },
+    ...(settings.playstationEnabled
+      ? [
+          {
+            to: '/playstation',
+            end: false,
+            label: 'احجز بلايستيشن',
+            Icon: Gamepad2,
+          },
+        ]
+      : []),
     {
       to: '/lookup',
       end: false,

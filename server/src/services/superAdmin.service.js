@@ -4,6 +4,7 @@ import { LoyaltyReward } from '../models/LoyaltyReward.js';
 import { getPlatformSettings } from '../models/PlatformSettings.js';
 import { PointsTransaction } from '../models/PointsTransaction.js';
 import { User } from '../models/User.js';
+import { getPSPlatformAnalyticsContribution } from '../modules/playstation/index.js';
 import { AppError } from '../utils/AppError.js';
 import { roundMoney } from '../utils/pricing.js';
 import { getClubTodayDateString, parseDateString } from '../utils/timeSlots.js';
@@ -188,43 +189,125 @@ export async function getSuperAdminAnalytics({ from, to }) {
     rewardCounts[r._id] = r.count;
   }
 
+  // Fault-isolated PlayStation analytics merge (a failure in PS never breaks Pitch analytics)
+  let psStats = null;
+  try {
+    psStats = await getPSPlatformAnalyticsContribution({ from, to });
+  } catch (err) {
+    console.warn('[SuperAdmin] PlayStation analytics isolated fallback:', err?.message);
+  }
+
+  const pitchTotals = {
+    bookingsCount: totalBookings,
+    registeredBookingsCount,
+    guestBookingsCount,
+    freeBookingsCount: totalFreeBookings,
+    grossVolume: roundMoney(totalGrossVolume),
+    platformEarnings: roundMoney(totalPlatformEarnings),
+    clubShare: roundMoney(totalClubShare),
+  };
+
+  const psTotals = psStats?.totals || {
+    bookingsCount: 0,
+    registeredBookingsCount: 0,
+    guestBookingsCount: 0,
+    freeBookingsCount: 0,
+    grossVolume: 0,
+    platformEarnings: 0,
+    clubShare: 0,
+  };
+
+  // Merge daily series across Pitches + PlayStation cleanly
+  const dailyMap = new Map();
+  for (const d of dailySeries) {
+    dailyMap.set(d.date, { ...d });
+  }
+  for (const pd of psStats?.dailySeries || []) {
+    const cur = dailyMap.get(pd.date) || {
+      date: pd.date,
+      bookingsCount: 0,
+      grossVolume: 0,
+      platformEarnings: 0,
+      clubShare: 0,
+      freeBookings: 0,
+    };
+    cur.bookingsCount += pd.bookingsCount;
+    cur.grossVolume = roundMoney(cur.grossVolume + pd.grossVolume);
+    cur.platformEarnings = roundMoney(cur.platformEarnings + pd.platformEarnings);
+    cur.clubShare = roundMoney(cur.clubShare + pd.clubShare);
+    cur.freeBookings += pd.freeBookings;
+    dailyMap.set(pd.date, cur);
+  }
+  const mergedDailySeries = [...dailyMap.values()].sort((a, b) => a.date.localeCompare(b.date));
+
+  const sourceMap = new Map();
+  for (const s of sourceBreakdownAgg) {
+    sourceMap.set(s._id, {
+      source: s._id,
+      bookingsCount: s.bookingsCount,
+      grossVolume: roundMoney(s.grossVolume),
+      platformEarnings: roundMoney(s.platformEarnings),
+    });
+  }
+  for (const ps of psStats?.sourceBreakdown || []) {
+    const cur = sourceMap.get(ps.source) || {
+      source: ps.source,
+      bookingsCount: 0,
+      grossVolume: 0,
+      platformEarnings: 0,
+    };
+    cur.bookingsCount += ps.bookingsCount;
+    cur.grossVolume = roundMoney(cur.grossVolume + ps.grossVolume);
+    cur.platformEarnings = roundMoney(cur.platformEarnings + ps.platformEarnings);
+    sourceMap.set(ps.source, cur);
+  }
+
   return {
     currency: settings.currency || 'EGP',
     settings,
     kpis: {
       todayDate,
-      todayBookingsCount: todayPlatformAgg[0]?.bookingsCount || 0,
-      todayPlatformEarnings: roundMoney(todayPlatformAgg[0]?.platformEarnings || 0),
-      monthBookingsCount: monthPlatformAgg[0]?.bookingsCount || 0,
-      monthPlatformEarnings: roundMoney(monthPlatformAgg[0]?.platformEarnings || 0),
-      monthGrossVolume: roundMoney(monthPlatformAgg[0]?.grossVolume || 0),
+      todayBookingsCount:
+        (todayPlatformAgg[0]?.bookingsCount || 0) + (psStats?.kpis?.todayBookingsCount || 0),
+      todayPlatformEarnings: roundMoney(
+        (todayPlatformAgg[0]?.platformEarnings || 0) + (psStats?.kpis?.todayPlatformEarnings || 0)
+      ),
+      monthBookingsCount:
+        (monthPlatformAgg[0]?.bookingsCount || 0) + (psStats?.kpis?.monthBookingsCount || 0),
+      monthPlatformEarnings: roundMoney(
+        (monthPlatformAgg[0]?.platformEarnings || 0) + (psStats?.kpis?.monthPlatformEarnings || 0)
+      ),
+      monthGrossVolume: roundMoney(
+        (monthPlatformAgg[0]?.grossVolume || 0) + (psStats?.kpis?.monthGrossVolume || 0)
+      ),
       totalRegisteredCustomers: totalUsersCount,
       totalPointsIssued: totalPointsAgg[0]?.total || 0,
       pendingFreeWinners: rewardCounts.PENDING_CLAIM,
       claimedFreeWinners: rewardCounts.CLAIMED,
     },
     totals: {
-      bookingsCount: totalBookings,
-      registeredBookingsCount,
-      guestBookingsCount,
-      freeBookingsCount: totalFreeBookings,
-      grossVolume: roundMoney(totalGrossVolume),
-      platformEarnings: roundMoney(totalPlatformEarnings),
-      clubShare: roundMoney(totalClubShare),
+      bookingsCount: pitchTotals.bookingsCount + psTotals.bookingsCount,
+      registeredBookingsCount:
+        pitchTotals.registeredBookingsCount + psTotals.registeredBookingsCount,
+      guestBookingsCount: pitchTotals.guestBookingsCount + psTotals.guestBookingsCount,
+      freeBookingsCount: pitchTotals.freeBookingsCount + psTotals.freeBookingsCount,
+      grossVolume: roundMoney(pitchTotals.grossVolume + psTotals.grossVolume),
+      platformEarnings: roundMoney(pitchTotals.platformEarnings + psTotals.platformEarnings),
+      clubShare: roundMoney(pitchTotals.clubShare + psTotals.clubShare),
     },
-    dailySeries,
+    moduleSplit: {
+      pitches: pitchTotals,
+      playstation: psTotals,
+    },
+    dailySeries: mergedDailySeries,
     pitchBreakdown: pitchBreakdownAgg.map((p) => ({
       ...p,
       grossVolume: roundMoney(p.grossVolume),
       platformEarnings: roundMoney(p.platformEarnings),
       clubShare: roundMoney(p.clubShare),
     })),
-    sourceBreakdown: sourceBreakdownAgg.map((s) => ({
-      source: s._id,
-      bookingsCount: s.bookingsCount,
-      grossVolume: roundMoney(s.grossVolume),
-      platformEarnings: roundMoney(s.platformEarnings),
-    })),
+    consoleBreakdown: psStats?.consoleBreakdown || [],
+    sourceBreakdown: [...sourceMap.values()],
   };
 }
 
@@ -238,6 +321,8 @@ export async function updatePlatformSettings({ updates, actorId }) {
     'pointsPerBooking',
     'freeBookingThreshold',
     'loyaltyEnabled',
+    'playstationEnabled',
+    'psRecurringEnabled',
     'cashWalletNumber',
   ];
 

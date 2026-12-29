@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Award, Calculator, Coins, Save } from 'lucide-react';
+import { Award, Calculator, Coins, Gamepad2, Repeat, Save } from 'lucide-react';
+import { notifyPlatformSettingsUpdated } from '../../hooks/usePlatformSettings.js';
 import { api } from '../../lib/api.js';
 import { formatMoney, roundMoney } from '../../utils/bookingPricing.js';
+import { Badge } from '../ui/Badge.jsx';
 import { Button } from '../ui/Button.jsx';
 import { TelegramRecipientsCard } from './TelegramRecipientsCard.jsx';
 
@@ -12,6 +14,8 @@ export function PlatformSettingsTab({ settings, onSaved, onNotify }) {
   const [pointsPerBooking, setPointsPerBooking] = useState('50');
   const [freeBookingThreshold, setFreeBookingThreshold] = useState('5000');
   const [loyaltyEnabled, setLoyaltyEnabled] = useState(true);
+  const [playstationEnabled, setPlaystationEnabled] = useState(false);
+  const [psRecurringEnabled, setPsRecurringEnabled] = useState(true);
   const [cashWalletNumber, setCashWalletNumber] = useState('01067325586');
   const [samplePrice, setSamplePrice] = useState('350');
   const [isSaving, setIsSaving] = useState(false);
@@ -24,6 +28,8 @@ export function PlatformSettingsTab({ settings, onSaved, onNotify }) {
     setPointsPerBooking(String(settings.pointsPerBooking ?? 50));
     setFreeBookingThreshold(String(settings.freeBookingThreshold ?? 5000));
     setLoyaltyEnabled(Boolean(settings.loyaltyEnabled));
+    setPlaystationEnabled(Boolean(settings.playstationEnabled));
+    setPsRecurringEnabled(settings.psRecurringEnabled !== false);
     setCashWalletNumber(settings.cashWalletNumber || '01067325586');
   }, [settings]);
 
@@ -93,11 +99,14 @@ export function PlatformSettingsTab({ settings, onSaved, onNotify }) {
         pointsPerBooking: ptsNum,
         freeBookingThreshold: threshNum,
         loyaltyEnabled,
+        playstationEnabled,
+        psRecurringEnabled,
         cashWalletNumber: cleanWallet,
       });
+      notifyPlatformSettingsUpdated();
       onNotify?.({
         type: 'success',
-        message: 'تم حفظ إعدادات الرسوم ونظام النقاط وتطبيقها فوراً على الموقع.',
+        message: 'تم حفظ إعدادات المنصة والموديولات وتطبيقها فوراً على الموقع.',
       });
       onSaved?.();
     } catch (err) {
@@ -278,6 +287,74 @@ export function PlatformSettingsTab({ settings, onSaved, onNotify }) {
             <Button type="submit" size="lg" disabled={isSaving} className="w-full sm:w-auto">
               <Save className="w-4 h-4" aria-hidden="true" />
               <span>{isSaving ? 'جاري الحفظ...' : 'حفظ الإعدادات وتطبيقها فوراً'}</span>
+            </Button>
+          </div>
+        </section>
+
+        {/* Feature Flags / Modules Control Card */}
+        <section className="bg-surface border border-indigo-200 rounded-2xl p-5 space-y-4 shadow-2xs">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-line">
+            <div className="flex items-center gap-2.5">
+              <span className="h-9 w-9 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center">
+                <Gamepad2 className="w-5 h-5" aria-hidden="true" />
+              </span>
+              <div>
+                <h2 className="text-base font-extrabold text-ink">
+                  التحكم في الموديولات والخدمات (Feature Flags)
+                </h2>
+                <p className="text-xs text-ink-muted">
+                  شغّل أو اخفِ ميزة حجز البلايستيشن عن الزوار والعملاء بضغطة واحدة بدون أي تأثير على الملاعب.
+                </p>
+              </div>
+            </div>
+            <Badge tone={playstationEnabled ? 'success' : 'neutral'}>
+              {playstationEnabled ? 'ظاهر للناس' : 'مخفي حالياً'}
+            </Badge>
+          </div>
+
+          <div className="space-y-3">
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-line bg-app/60 p-3.5 cursor-pointer hover:border-indigo-300 transition-colors">
+              <div className="space-y-0.5">
+                <span className="block text-xs sm:text-sm font-extrabold text-ink">
+                  تفعيل ميزة حجز البلايستيشن للجمهور
+                </span>
+                <span className="block text-[11px] text-ink-muted">
+                  عند الإغلاق تختفي الروابط وصفحة الحجز من الموقع وتُغلق API البلايستيشن العامة تماماً، بينما يظل متاحاً للإدارة تجهيز الأجهزة.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={playstationEnabled}
+                onChange={(e) => setPlaystationEnabled(e.target.checked)}
+                className="h-5 w-5 accent-indigo-700 shrink-0"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-line bg-app/60 p-3.5 cursor-pointer hover:border-indigo-300 transition-colors">
+              <div className="flex items-start gap-2">
+                <Repeat className="w-4 h-4 text-indigo-700 mt-0.5 shrink-0" />
+                <div className="space-y-0.5">
+                  <span className="block text-xs sm:text-sm font-extrabold text-ink">
+                    نظام التثبيت الأسبوعي في البلايستيشن (1–4 أسابيع)
+                  </span>
+                  <span className="block text-[11px] text-ink-muted">
+                    يمكن أيضاً للأدمن التحكم في هذا الخيار مباشرة من لوحة إدارة البلايستيشن.
+                  </span>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={psRecurringEnabled}
+                onChange={(e) => setPsRecurringEnabled(e.target.checked)}
+                className="h-5 w-5 accent-indigo-700 shrink-0"
+              />
+            </label>
+          </div>
+
+          <div className="pt-1">
+            <Button type="submit" size="lg" disabled={isSaving} className="w-full sm:w-auto bg-indigo-700 hover:bg-indigo-800">
+              <Save className="w-4 h-4" aria-hidden="true" />
+              <span>{isSaving ? 'جاري الحفظ...' : 'حفظ وتطبيق حالة الموديولات'}</span>
             </Button>
           </div>
         </section>

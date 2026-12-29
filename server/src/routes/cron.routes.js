@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { config } from '../config/env.js';
 import { cleanupExpiredCloudinaryReceipts } from '../jobs/cloudinaryCleanup.job.js';
 import { processUpcomingBookingReminders } from '../jobs/reminder.job.js';
+import { runPlayStationCronTasks } from '../modules/playstation/index.js';
 import { releaseExpiredLocks } from '../services/booking.service.js';
 import { AppError } from '../utils/AppError.js';
 import { catchAsync } from '../utils/catchAsync.js';
@@ -43,10 +44,13 @@ const runCronJobs = catchAsync(async (req, res, next) => {
   }
 
   const now = new Date();
-  const [expiredLocks, reminders, cloudinaryCleanup] = await Promise.all([
+  const [expiredLocks, reminders, cloudinaryCleanup, playstation] = await Promise.all([
     releaseExpiredLocks(),
     processUpcomingBookingReminders(now),
     cleanupExpiredCloudinaryReceipts(now),
+    runPlayStationCronTasks(now).catch((err) => ({
+      error: err?.message || 'PlayStation cron failed',
+    })),
   ]);
 
   res.status(200).json({
@@ -56,6 +60,7 @@ const runCronJobs = catchAsync(async (req, res, next) => {
       expiredLocks,
       reminders,
       cloudinaryCleanup,
+      playstation,
     },
   });
 });

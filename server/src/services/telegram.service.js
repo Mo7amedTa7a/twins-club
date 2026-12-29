@@ -79,10 +79,11 @@ export function buildAdminFilterInlineKeyboard() {
   return {
     inline_keyboard: [
       [
-        { text: '⏳ تحتاج مراجعة', callback_data: 'filter:review' },
-        { text: '✅ الحجوزات المؤكدة', callback_data: 'filter:confirmed' },
+        { text: '🏟️⏳ مراجعة الملاعب', callback_data: 'filter:review' },
+        { text: '🏟️✅ مؤكدة الملاعب', callback_data: 'filter:confirmed' },
       ],
-      [{ text: '📅 جدول اليوم', callback_data: 'filter:today' }],
+      [{ text: '🏟️📅 جدول الملاعب اليوم', callback_data: 'filter:today' }],
+      [{ text: '🎮 الانتقال لقسم البلايستيشن', callback_data: 'menu:ps' }],
     ],
   };
 }
@@ -117,8 +118,20 @@ export function buildCashReviewInlineKeyboard({ targetId, isSeries = false } = {
 export function buildAdminReplyKeyboard() {
   return {
     keyboard: [
-      [{ text: '⏳ المواعيد المحتاجة مراجعة' }, { text: '✅ الحجوزات المؤكدة' }],
-      [{ text: '📅 جدول اليوم' }],
+      [{ text: '🏟️ قسم الملاعب' }],
+      [{ text: '🎮 قسم البلايستيشن' }],
+    ],
+    resize_keyboard: true,
+    is_persistent: true,
+  };
+}
+
+export function buildPitchesReplyKeyboard() {
+  return {
+    keyboard: [
+      [{ text: '🏟️⏳ مراجعة الملاعب' }, { text: '🏟️✅ مؤكدة الملاعب' }],
+      [{ text: '🏟️📅 جدول الملاعب اليوم' }],
+      [{ text: '🎮 التبديل للبلايستيشن' }, { text: '🏠 القائمة الرئيسية' }],
     ],
     resize_keyboard: true,
     is_persistent: true,

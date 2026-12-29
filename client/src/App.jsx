@@ -9,6 +9,19 @@ import { LandingPage } from './pages/LandingPage.jsx';
 import { LoginPage } from './pages/LoginPage.jsx';
 import { LookupPage } from './pages/LookupPage.jsx';
 import { ProfilePage } from './pages/ProfilePage.jsx';
+import { PSErrorBoundary } from './modules/playstation/components/PSErrorBoundary.jsx';
+
+const PSBookingPage = lazy(() =>
+  import('./modules/playstation/pages/PSBookingPage.jsx').then((m) => ({
+    default: m.PSBookingPage,
+  }))
+);
+
+const PSCashPaymentPage = lazy(() =>
+  import('./modules/playstation/pages/PSCashPaymentPage.jsx').then((m) => ({
+    default: m.PSCashPaymentPage,
+  }))
+);
 
 const AdminPage = lazy(() =>
   import('./pages/AdminPage.jsx').then((m) => ({ default: m.AdminPage }))
@@ -48,6 +61,22 @@ export default function App() {
           <Route path="/" element={<LandingPage />} />
           <Route path="/book" element={<BookingPage onNotify={notify} />} />
           <Route path="/pay/:code" element={<CashPaymentPage onNotify={notify} />} />
+          <Route
+            path="/playstation"
+            element={
+              <PSErrorBoundary>
+                <PSBookingPage onNotify={notify} />
+              </PSErrorBoundary>
+            }
+          />
+          <Route
+            path="/playstation/pay/:code"
+            element={
+              <PSErrorBoundary>
+                <PSCashPaymentPage onNotify={notify} />
+              </PSErrorBoundary>
+            }
+          />
           <Route path="/lookup" element={<LookupPage onNotify={notify} />} />
           <Route path="/profile" element={<ProfilePage onNotify={notify} />} />
           <Route path="/login" element={<LoginPage onNotify={notify} />} />

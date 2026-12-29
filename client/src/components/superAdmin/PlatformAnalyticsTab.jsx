@@ -10,6 +10,7 @@ import {
 import {
   Building2,
   Coins,
+  Gamepad2,
   RefreshCw,
   Trophy,
   Users,
@@ -40,6 +41,8 @@ export function PlatformAnalyticsTab({
   const kpis = analytics?.kpis || {};
   const dailySeries = analytics?.dailySeries || [];
   const pitchBreakdown = analytics?.pitchBreakdown || [];
+  const consoleBreakdown = analytics?.consoleBreakdown || [];
+  const moduleSplit = analytics?.moduleSplit || null;
   const sourceBreakdown = analytics?.sourceBreakdown || [];
 
   return (
@@ -242,6 +245,55 @@ export function PlatformAnalyticsTab({
         )}
       </section>
 
+      {/* Module Split: Pitches vs PlayStation */}
+      {moduleSplit && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="rounded-2xl border border-line bg-surface p-4 flex items-center justify-between gap-3">
+            <div className="space-y-1">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-brand-800">
+                <Trophy className="w-4 h-4" />
+                <span>موديول الملاعب</span>
+              </span>
+              <p className="text-sm font-extrabold text-ink">
+                {moduleSplit.pitches?.bookingsCount || 0} حجز • إجمالي{' '}
+                {formatMoney(moduleSplit.pitches?.grossVolume || 0, currency)}
+              </p>
+              <p className="text-xs text-ink-muted">
+                حصة النادي: {formatMoney(moduleSplit.pitches?.clubShare || 0, currency)}
+              </p>
+            </div>
+            <div className="text-left">
+              <span className="block text-[11px] text-ink-muted">أرباح المنصة</span>
+              <strong className="text-base font-extrabold text-accent-600">
+                {formatMoney(moduleSplit.pitches?.platformEarnings || 0, currency)}
+              </strong>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 flex items-center justify-between gap-3">
+            <div className="space-y-1">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-indigo-800">
+                <Gamepad2 className="w-4 h-4" />
+                <span>موديول البلايستيشن</span>
+              </span>
+              <p className="text-sm font-extrabold text-ink">
+                {moduleSplit.playstation?.bookingsCount || 0} حجز • إجمالي{' '}
+                {formatMoney(moduleSplit.playstation?.grossVolume || 0, currency)}
+              </p>
+              <p className="text-xs text-ink-muted">
+                حصة الصالة: {formatMoney(moduleSplit.playstation?.clubShare || 0, currency)}
+              </p>
+            </div>
+            <div className="text-left">
+              <span className="block text-[11px] text-ink-muted">أرباح المنصة</span>
+              <strong className="text-base font-extrabold text-indigo-800">
+                {formatMoney(moduleSplit.playstation?.platformEarnings || 0, currency)}
+              </strong>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Pitch & Source Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <section className="bg-surface border border-line rounded-2xl p-4 sm:p-5 space-y-3">
@@ -307,6 +359,39 @@ export function PlatformAnalyticsTab({
           )}
         </section>
       </div>
+
+      {consoleBreakdown.length > 0 && (
+        <section className="bg-surface border border-indigo-200 rounded-2xl p-4 sm:p-5 space-y-3">
+          <h3 className="text-sm font-extrabold text-indigo-950 flex items-center gap-2">
+            <Gamepad2 className="w-4 h-4 text-indigo-700" />
+            <span>أداء أجهزة البلايستيشن</span>
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {consoleBreakdown.map((c) => (
+              <div
+                key={c.consoleId}
+                className="rounded-xl border border-line bg-app/70 p-3.5 flex items-center justify-between gap-3 text-sm"
+              >
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-extrabold text-ink">{c.consoleName}</span>
+                    {c.consoleType && <Badge tone="brand">{c.consoleType}</Badge>}
+                  </div>
+                  <span className="text-xs text-ink-muted">
+                    {c.bookingsCount} حجز • الإجمالي {formatMoney(c.grossVolume, currency)}
+                  </span>
+                </div>
+                <div className="text-left">
+                  <span className="block text-xs text-ink-muted">أرباح المنصة</span>
+                  <span className="font-extrabold text-indigo-800">
+                    {formatMoney(c.platformEarnings, currency)}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

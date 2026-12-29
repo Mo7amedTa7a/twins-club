@@ -15,6 +15,10 @@ import {
   startExpiredLockSweep,
   stopExpiredLockSweep,
 } from './services/booking.service.js';
+import {
+  startPSExpiredLockSweep,
+  stopPSExpiredLockSweep,
+} from './modules/playstation/index.js';
 
 // Prefer IPv4 first on Windows dual-stack networks so outbound Telegram API calls do not hang on IPv6
 dns.setDefaultResultOrder('ipv4first');
@@ -31,6 +35,7 @@ async function shutdown(signal, exitCode = 0) {
   try {
     stopReminderJob();
     stopExpiredLockSweep();
+    stopPSExpiredLockSweep();
     stopCloudinaryCleanupJob();
     stopTelegramBotPolling();
     if (server) {
@@ -68,6 +73,7 @@ async function start() {
   }
 
   startExpiredLockSweep();
+  startPSExpiredLockSweep();
   startReminderJob();
   startCloudinaryCleanupJob();
   startTelegramBotPolling();

@@ -54,6 +54,17 @@ async function unlockEligibleRewardsForUser(user, threshold) {
  * Idempotent: atomic Booking flag guarantees points are never granted twice.
  */
 export async function awardBookingLoyaltyPoints(booking) {
+  return awardModuleBookingLoyaltyPoints(Booking, booking, 'booking');
+}
+
+/**
+ * Generic idempotent loyalty award helper reusable across isolated booking modules (e.g. PlayStation).
+ */
+export async function awardModuleBookingLoyaltyPoints(
+  BookingModel,
+  booking,
+  moduleLabel = 'booking'
+) {
   if (!booking || !booking.user || booking.isFreeRewardBooking) {
     return { awarded: false, points: 0, unlockedRewards: [] };
   }
@@ -66,8 +77,7 @@ export async function awardBookingLoyaltyPoints(booking) {
   const hoursBooked = Math.max(1, Number(booking.durationHours || 1));
   const pointsToAward = hoursBooked * settings.pointsPerBooking;
 
-  // Atomic idempotency claim on the booking document
-  const claimedBooking = await Booking.findOneAndUpdate(
+  const claimedBooking = await BookingModel.findOneAndUpdate(
     {
       _id: booking._id,
       status: { $in: ['CONFIRMED', 'COMPLETED'] },
@@ -107,8 +117,8 @@ export async function awardBookingLoyaltyPoints(booking) {
     type: 'BOOKING_EARNED',
     pointsDelta: pointsToAward,
     balanceAfter: user.pointsBalance,
-    booking: booking._id,
-    notes: `Earned ${pointsToAward} points (${hoursBooked}h × ${settings.pointsPerBooking}/h) for booking ${booking.bookingCode}`,
+    booking: BookingModel === Booking ? booking._id : undefined,
+    notes: `Earned ${pointsToAward} points (${hoursBooked}h × ${settings.pointsPerBooking}/h) for ${moduleLabel} ${booking.bookingCode}`,
   });
 
   const unlockedRewards = await unlockEligibleRewardsForUser(
@@ -128,11 +138,20 @@ export async function awardBookingLoyaltyPoints(booking) {
  * Claws back previously awarded points if a confirmed booking is later cancelled or marked no-show.
  */
 export async function clawbackBookingLoyaltyPoints(booking, actorId = undefined) {
+  return clawbackModuleBookingLoyaltyPoints(Booking, booking, actorId, 'booking');
+}
+
+export async function clawbackModuleBookingLoyaltyPoints(
+  BookingModel,
+  booking,
+  actorId = undefined,
+  moduleLabel = 'booking'
+) {
   if (!booking || !booking.user || !booking.loyaltyPointsAwarded || booking.loyaltyPointsAmount <= 0) {
     return { clawedBack: false, points: 0 };
   }
 
-  const reverted = await Booking.findOneAndUpdate(
+  const reverted = await BookingModel.findOneAndUpdate(
     { _id: booking._id, loyaltyPointsAwarded: true },
     { $set: { loyaltyPointsAwarded: false } },
     { returnDocument: 'after' }
@@ -158,9 +177,9 @@ export async function clawbackBookingLoyaltyPoints(booking, actorId = undefined)
       type: 'BOOKING_CLAWBACK',
       pointsDelta: -deduct,
       balanceAfter: user.pointsBalance,
-      booking: booking._id,
+      booking: BookingModel === Booking ? booking._id : undefined,
       actor: actorId,
-      notes: `Reversed ${deduct} points due to booking ${booking.bookingCode} cancellation/no-show`,
+      notes: `Reversed ${deduct} points due to ${moduleLabel} ${booking.bookingCode} cancellation/no-show`,
     });
   }
 
