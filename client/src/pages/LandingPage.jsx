@@ -84,10 +84,15 @@ export function LandingPage() {
     },
     {
       title: 'تفويلة التوينز',
-      subtitle: 'Tafweela Twins',
+      subtitle: 'Tafwila Twins',
       description:
         'أحلى تفويلة وسندوتشات الحلو على أصولها بعد الماتش في جلسات مريحة ومطلة مباشرة على أرضية الملاعب.',
       image: '/images/tafweela-twins.jpg',
+      imageContainerClass:
+        'flex items-center justify-center bg-[radial-gradient(ellipse_at_center,#3B0E01_0%,#2C0A01_58%,#210700_100%)]',
+      imageClass:
+        'h-full w-auto max-w-full object-contain [mask-image:linear-gradient(to_right,transparent,black_2%,black_98%,transparent)] transition-transform duration-500 group-hover:scale-105',
+      overlayClass: 'bg-gradient-to-t from-[#1A0500]/75 via-transparent to-transparent',
       Icon: UtensilsCrossed,
       highlights: ['سندوتشات وتفويلة', 'طلبات سريعة للمجموعات', 'جلسات عائلية وشبابية'],
     },
@@ -411,16 +416,38 @@ export function LandingPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {amenities.map(
-              ({ title, subtitle, description, image, Icon, highlights, href, ctaLabel }, idx) => {
+              (
+                {
+                  title,
+                  subtitle,
+                  description,
+                  image,
+                  imageContainerClass,
+                  imageClass,
+                  overlayClass,
+                  Icon,
+                  highlights,
+                  href,
+                  ctaLabel,
+                },
+                idx
+              ) => {
                 const cardContent = (
                   <>
-                    <div className="relative aspect-[16/10] overflow-hidden bg-brand-950">
+                    <div
+                      className={`relative aspect-[16/10] overflow-hidden ${imageContainerClass || 'bg-brand-950'}`}
+                    >
                       <img
                         src={image}
                         alt={title}
-                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                        className={
+                          imageClass ||
+                          'w-full h-full object-cover transition-transform duration-500 group-hover:scale-105'
+                        }
                       />
-                      <div className="absolute inset-0 bg-gradient-to-t from-brand-950/75 via-transparent to-transparent" />
+                      <div
+                        className={`absolute inset-0 ${overlayClass || 'bg-gradient-to-t from-brand-950/75 via-transparent to-transparent'}`}
+                      />
                       <span className="absolute top-3.5 right-3.5 h-10 w-10 rounded-xl bg-white/95 text-brand-800 flex items-center justify-center shadow-md">
                         <Icon className="w-5 h-5" aria-hidden="true" />
                       </span>
